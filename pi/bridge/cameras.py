@@ -6,6 +6,7 @@ CAMERAS längst ner – och samma värde i appens CameraSource.kt.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -218,26 +219,36 @@ class PhoneCamera(V4L2Camera):
             return []
         return parse_camera_list(out)
 
-    def _attempts(self) -> list[list[str]]:
-        """Olika telefoner klarar olika inställningar – vi provar från bäst till enklast."""
+    def _memory_file(self) -> Path:
+        return Path(self.cfg.logs_dir) / "phone_camera.json"
+
+    def _remembered_id(self) -> str | None:
+        try:
+            return json.loads(self._memory_file().read_text()).get("camera_id")
+        except (OSError, ValueError):
+            return None
+
+    def _remember(self, cam_id: str) -> None:
+        try:
+            self._memory_file().parent.mkdir(parents=True, exist_ok=True)
+            self._memory_file().write_text(json.dumps({"camera_id": cam_id}))
+        except OSError:
+            pass
+
+    def _attempts(self) -> list[tuple[str | None, list[str]]]:
+        """Kameror att prova, bäst gissning först: (kamera-id, extra flaggor)."""
+        size = ([f"--camera-size={self.cfg.phone_camera_size}"] if self.cfg.phone_camera_size
+                else ["--max-size=1280"])
+        if self.cfg.phone_camera_id:                 # låst i config.json
+            return [(self.cfg.phone_camera_id, [f"--camera-id={self.cfg.phone_camera_id}", *size])]
         cams = self.list_cameras()
-        if not cams:   # kunde inte lista – gissa som förut
-            facing = f"--camera-facing={self.cfg.phone_camera_facing}"
-            return [[facing, "--max-size=1280"], [facing]]
-        want = self.cfg.phone_camera_facing
-        cams.sort(key=lambda c: (c[1] != want, c[1] == "external"))
+        if not cams:   # kunde inte lista – gissa
+            return [(None, [f"--camera-facing={self.cfg.phone_camera_facing}", *size])]
         log.info("Telefonens kameror: %s", ", ".join(f"{i} ({f})" for i, f, _ in cams))
-        attempts = []
-        for cam_id, _facing, fps in cams:
-            base = [f"--camera-id={cam_id}"]
-            if self.cfg.phone_camera_size:
-                base.append(f"--camera-size={self.cfg.phone_camera_size}")
-            else:
-                base.append("--max-size=1280")
-            if self.cfg.phone_camera_fps in fps:
-                attempts.append(base + [f"--camera-fps={self.cfg.phone_camera_fps}"])
-            attempts.append(base)
-        return attempts[:5]
+        remembered = self._remembered_id()
+        want = self.cfg.phone_camera_facing
+        cams.sort(key=lambda c: (c[0] != remembered, c[1] != want, c[1] == "external"))
+        return [(cam_id, [f"--camera-id={cam_id}", *size]) for cam_id, _f, _fps in cams]
 
     def _env(self) -> dict:
         # Pi:n har ingen skärm i tjänsten – säg åt SDL att inte leta efter någon.
@@ -251,9 +262,11 @@ class PhoneCamera(V4L2Camera):
         if not shutil.which(self.cfg.scrcpy_path):
             raise CameraError("scrcpy är inte installerat (kör setup_pi.sh)")
         last_error = "okänt fel"
-        for extra in self._attempts():
+        for cam_id, extra in self._attempts():
             try:
                 self._open_with(dev, extra)
+                if cam_id is not None:
+                    self._remember(cam_id)        # snabbare start nästa gång
                 return
             except CameraError as e:
                 last_error = str(e)

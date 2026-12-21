@@ -47,6 +47,7 @@ class Config:
     phone_camera_facing: str = "back"         # "back" eller "front"
     phone_camera_size: str = ""               # tomt = telefonen väljer, t.ex. "1920x1080" för att tvinga
     phone_camera_fps: int = 15
+    phone_camera_id: str = ""                 # tomt = prova alla, t.ex. "3" för att låsa framkameran
     scrcpy_path: str = "scrcpy"
     camera_open_timeout_s: float = 8.0
 
