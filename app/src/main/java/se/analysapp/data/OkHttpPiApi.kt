@@ -34,6 +34,10 @@ class OkHttpPiApi(
             lastError = json?.str("last_error"),
             cloudEnabled = cloud?.optBoolean("enabled") ?: false,
             cloudCallsToday = cloud?.optInt("calls_today") ?: 0,
+            audioReceiving = json?.optJSONObject("audio")?.optBoolean("receiving") ?: false,
+            asrReady = json?.optJSONObject("asr")?.optBoolean("ready") ?: false,
+            faceEnrolled = json?.optJSONObject("profile")?.optBoolean("face") ?: false,
+            voiceEnrolled = json?.optJSONObject("profile")?.optBoolean("voice") ?: false,
             raw = body,
         )
     }
@@ -56,6 +60,29 @@ class OkHttpPiApi(
             .post("{}".toRequestBody(JSON))
             .build()
         return call(request) { }
+    }
+
+    override suspend fun enrollStart(kind: String): ApiResult<EnrollStatus> = call(
+        Request.Builder().url("$baseUrl/enroll")
+            .post(JSONObject().put("kind", kind).toString().toRequestBody(JSON)).build(),
+        ::parseEnroll,
+    )
+
+    override suspend fun enrollStatus(): ApiResult<EnrollStatus> =
+        call(Request.Builder().url("$baseUrl/enroll").get().build(), ::parseEnroll)
+
+    override suspend fun enrollDelete(): ApiResult<EnrollStatus> =
+        call(Request.Builder().url("$baseUrl/enroll").delete().build(), ::parseEnroll)
+
+    private fun parseEnroll(body: String): EnrollStatus {
+        val o = JSONObject(body)
+        return EnrollStatus(
+            collecting = o.str("collecting"),
+            progress = o.optDouble("progress", 0.0),
+            message = o.optString("message", ""),
+            face = o.optBoolean("face"),
+            voice = o.optBoolean("voice"),
+        )
     }
 
     private suspend fun <T> call(request: Request, parse: (String) -> T): ApiResult<T> =

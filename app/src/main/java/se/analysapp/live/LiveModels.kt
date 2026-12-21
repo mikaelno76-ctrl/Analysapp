@@ -21,6 +21,40 @@ data class PersonMood(
     val uncertain: Boolean,
     val cloudEmotion: String?,
     val cloudProvider: String?,
+    val isMe: Boolean = false,
+    val relation: Relation? = null,
+)
+
+/** Hur en person förhåller sig till dig. */
+data class Relation(
+    val reaction: Double?,     // stämningsändring efter att du pratat
+    val mirroring: Double?,    // -1..1: speglar dig / går emot dig
+    val attitude: Double?,     // utjämnad hållning mot dig
+    val trend: String,         // varmare / stabil / kallare
+)
+
+/** Senaste yttrandet (utan själva texten). */
+data class Speech(
+    val speaker: String,       // jag / annan / okänd
+    val tone: String,
+    val sentiment: Double?,
+    val valence: Double?,
+    val keywords: List<String>,
+    val mismatch: Boolean,
+    val irony: Boolean?,
+    val cloudUsed: Boolean,
+    val ageSeconds: Int,
+)
+
+/** Du själv: ansikte (om du syns) och röst. */
+data class Me(
+    val faceEnrolled: Boolean,
+    val voiceEnrolled: Boolean,
+    val faceEmotion: String?,
+    val faceValence: Double?,
+    val voiceTone: String?,
+    val voiceValence: Double?,
+    val speaking: Boolean,
 )
 
 /** Ett analysresultat från Pi:n ({"type":"analysis"} i WebSocket-strömmen). */
@@ -33,6 +67,9 @@ data class LiveAnalysis(
     val heatLevel: Double?,
     val heatTrend: String?,
     val fps: Double,
+    val me: Me? = null,
+    val speech: Speech? = null,
+    val talkShare: Double? = null,
 )
 
 /** En händelse ({"type":"event"}) – blir avisering i telefonen. */
@@ -73,6 +110,7 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
         if (arr != null) for (i in 0 until arr.length()) {
             val p = arr.getJSONObject(i)
             val cloud = p.optJSONObject("cloud")
+            val rel = p.optJSONObject("relation")
             add(
                 PersonMood(
                     id = p.optInt("id"),
@@ -83,6 +121,10 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
                     uncertain = p.optBoolean("uncertain"),
                     cloudEmotion = cloud?.str("emotion"),
                     cloudProvider = cloud?.str("provider"),
+                    isMe = p.optBoolean("is_me"),
+                    relation = rel?.let {
+                        Relation(it.dbl("reaction"), it.dbl("mirroring"), it.dbl("attitude"), it.str("trend") ?: "stabil")
+                    },
                 )
             )
         }
@@ -97,6 +139,35 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
         heatLevel = thermal?.dbl("heat_level"),
         heatTrend = thermal?.str("trend"),
         fps = o.dbl("fps") ?: 0.0,
+        me = o.optJSONObject("me")?.let { m ->
+            val face = m.optJSONObject("face")
+            val voice = m.optJSONObject("voice")
+            val enrolled = m.optJSONObject("enrolled")
+            Me(
+                faceEnrolled = enrolled?.optBoolean("face") ?: false,
+                voiceEnrolled = enrolled?.optBoolean("voice") ?: false,
+                faceEmotion = face?.str("dominant"),
+                faceValence = face?.dbl("valence"),
+                voiceTone = voice?.str("tone"),
+                voiceValence = voice?.dbl("valence"),
+                speaking = m.optBoolean("speaking"),
+            )
+        },
+        speech = o.optJSONObject("speech")?.let { sp ->
+            val kw = sp.optJSONArray("keywords")
+            Speech(
+                speaker = sp.str("speaker") ?: "okänd",
+                tone = sp.str("tone") ?: "",
+                sentiment = sp.dbl("sentiment"),
+                valence = sp.dbl("valence"),
+                keywords = buildList { if (kw != null) for (i in 0 until kw.length()) add(kw.getString(i)) },
+                mismatch = sp.optBoolean("mismatch"),
+                irony = if (sp.isNull("irony") || !sp.has("irony")) null else sp.optBoolean("irony"),
+                cloudUsed = sp.has("cloud") && !sp.isNull("cloud"),
+                ageSeconds = sp.optInt("age_s"),
+            )
+        },
+        talkShare = o.optJSONObject("talk")?.dbl("share"),
     )
 }
 

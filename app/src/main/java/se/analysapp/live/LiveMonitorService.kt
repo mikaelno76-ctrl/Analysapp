@@ -27,27 +27,46 @@ class LiveMonitorService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var socket: LiveSocket
+    private lateinit var audio: AudioStreamer
     @Volatile private var lastOngoingUpdate = 0L
 
     override fun onCreate() {
         super.onCreate()
         AppSettings.load(this)
         Notifier.ensureChannels(this)
-        ServiceCompat.startForeground(
-            this, Notifier.ONGOING_ID,
-            Notifier.ongoing(this, "Analys pågår", "Ansluter till Pi…"),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
-        )
+        audio = AudioStreamer(this, BuildConfig.PI_BASE_URL.replaceFirst("http", "ws") + "/audio", scope)
+        goForeground()
         val wsUrl = BuildConfig.PI_BASE_URL.replaceFirst("http", "ws") + "/ws"
         socket = LiveSocket(wsUrl, scope, ::handle) { connected ->
             LiveRepository.setConnected(connected)
             if (!connected) Notifier.updateOngoing(this, "Analys pågår", "Väntar på Pi (USB)…")
         }
         socket.start()
+        syncAudio()
+    }
+
+    /** Mikrofon-typen måste anges när tjänsten går i förgrunden (Android 14+). */
+    private fun goForeground() {
+        val wantMic = AppSettings.audioEnabled.value && audio.hasPermission()
+        var type = 0
+        if (Build.VERSION.SDK_INT >= 34) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        if (wantMic && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        ServiceCompat.startForeground(
+            this, Notifier.ONGOING_ID,
+            Notifier.ongoing(this, "Analys pågår", if (wantMic) "Lyssnar och tittar…" else "Ansluter till Pi…"),
+            type,
+        )
+    }
+
+    private fun syncAudio() {
+        if (AppSettings.audioEnabled.value && audio.hasPermission()) audio.start() else audio.stop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) stopSelf()
+        when (intent?.action) {
+            ACTION_STOP -> stopSelf()
+            ACTION_AUDIO -> { goForeground(); syncAudio() }
+        }
         return START_NOT_STICKY
     }
 
@@ -72,6 +91,7 @@ class LiveMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        audio.stop()
         socket.stop()
         scope.cancel()
         LiveRepository.setConnected(false)
@@ -82,6 +102,11 @@ class LiveMonitorService : Service() {
 
     companion object {
         private const val ACTION_STOP = "se.analysapp.STOP_LIVE"
+        private const val ACTION_AUDIO = "se.analysapp.AUDIO_CHANGED"
+
+        /** Mikrofonen slogs på/av i appen – låt tjänsten följa efter (om den kör). */
+        fun audioChanged(context: Context) = ContextCompat.startForegroundService(
+            context, Intent(context, LiveMonitorService::class.java).setAction(ACTION_AUDIO))
 
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, LiveMonitorService::class.java))

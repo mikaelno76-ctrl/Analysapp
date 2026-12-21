@@ -18,9 +18,20 @@ object AppSettings {
     private val _notifyLevel = MutableStateFlow(NotifyLevel.WARNINGS)
     val notifyLevel: StateFlow<NotifyLevel> = _notifyLevel.asStateFlow()
 
+    /** Ska telefonens mikrofon skickas till Pi:n medan analysen kör? */
+    private val _audioEnabled = MutableStateFlow(false)
+    val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
+
     fun load(context: Context) {
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("notify", null)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString("notify", null)
         _notifyLevel.value = NotifyLevel.entries.firstOrNull { it.name == saved } ?: NotifyLevel.WARNINGS
+        _audioEnabled.value = prefs.getBoolean("audio", false)
+    }
+
+    fun setAudioEnabled(context: Context, on: Boolean) {
+        _audioEnabled.value = on
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("audio", on).apply()
     }
 
     fun setNotifyLevel(context: Context, level: NotifyLevel) {

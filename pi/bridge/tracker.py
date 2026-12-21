@@ -24,6 +24,10 @@ class Track:
     cloud: dict | None = None                       # senaste svaret från moln-AI
     cloud_vec: np.ndarray | None = None             # molnets svar som sannolikheter
     cloud_at: float = 0.0                           # när svaret kom (time.monotonic)
+    identity: int | None = None                     # stabilt personnummer i sessionen
+    is_me: bool = False                             # ansiktet matchar din profil
+    me_score: float | None = None
+    emb_at: float = -1e9                            # när ansiktsvektorn senast räknades
 
     def effective_probs(self, hold_s: float = 90.0) -> np.ndarray | None:
         """Lokala känslor, med molnets svar inblandat medan det är färskt (klingar av)."""

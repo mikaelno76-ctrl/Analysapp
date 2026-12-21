@@ -116,15 +116,29 @@ def decode_scrfd(outputs: dict[str, np.ndarray], input_hw: tuple[int, int],
 
 # --------------------------------------------------------------- Hailo-8
 
+_VDEVICE = None
+_VDEVICE_LOCK = __import__("threading").Lock()
+
+
+def shared_vdevice():
+    """En enda anslutning till Hailo-chippet som alla modeller delar (schemaläggaren turas om)."""
+    global _VDEVICE
+    with _VDEVICE_LOCK:
+        if _VDEVICE is None:
+            from hailo_platform import HailoSchedulingAlgorithm, VDevice
+            params = VDevice.create_params()
+            params.scheduling_algorithm = HailoSchedulingAlgorithm.ROUND_ROBIN
+            _VDEVICE = VDevice(params)
+        return _VDEVICE
+
+
 class HailoModel:
     """Tunn omslutning av HailoRT:s InferModel-API (hailo_platform)."""
 
     def __init__(self, hef_path: str):
-        from hailo_platform import FormatType, HailoSchedulingAlgorithm, VDevice
+        from hailo_platform import FormatType
 
-        params = VDevice.create_params()
-        params.scheduling_algorithm = HailoSchedulingAlgorithm.ROUND_ROBIN
-        self.vdevice = VDevice(params)
+        self.vdevice = shared_vdevice()
         self.infer_model = self.vdevice.create_infer_model(hef_path)
         self.infer_model.set_batch_size(1)
         self.infer_model.input().set_format_type(FormatType.UINT8)
@@ -146,10 +160,6 @@ class HailoModel:
     def close(self) -> None:
         try:
             self._configured_cm.__exit__(None, None, None)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            self.vdevice.release()
         except Exception:  # noqa: BLE001
             pass
 

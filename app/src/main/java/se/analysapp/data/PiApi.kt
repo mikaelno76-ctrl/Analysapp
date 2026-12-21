@@ -12,7 +12,20 @@ data class PiStatus(
     val lastError: String? = null,
     val cloudEnabled: Boolean = false,
     val cloudCallsToday: Int = 0,
+    val audioReceiving: Boolean = false,
+    val asrReady: Boolean = false,
+    val faceEnrolled: Boolean = false,
+    val voiceEnrolled: Boolean = false,
     val raw: String = "",
+)
+
+/** Hur inlärningen av ditt ansikte/din röst går (GET /enroll). */
+data class EnrollStatus(
+    val collecting: String?,      // "face", "voice" eller null
+    val progress: Double,
+    val message: String,
+    val face: Boolean,
+    val voice: Boolean,
 )
 
 /** Resultat av ett anrop – antingen lyckat med data, eller ett fel med begriplig text. */
@@ -29,4 +42,7 @@ interface PiApi {
     suspend fun status(): ApiResult<PiStatus>
     suspend fun start(mode: AnalysisMode, camera: CameraSource): ApiResult<Unit>
     suspend fun stop(): ApiResult<Unit>
+    suspend fun enrollStart(kind: String): ApiResult<EnrollStatus>
+    suspend fun enrollStatus(): ApiResult<EnrollStatus>
+    suspend fun enrollDelete(): ApiResult<EnrollStatus>
 }

@@ -13,6 +13,10 @@ pi_bridge – API:t som Analysapp pratar med (http://127.0.0.1:8000 via adb reve
   GET  /logs/file/<väg>   ladda ner en loggfil
   GET  /cloud             moln-AI: leverantörer och dagens förbrukning
   GET  /cameras           vilka videoenheter Pi:n ser (felsökning)
+  WS   /audio             appen skickar mikrofonljud hit (PCM 16 kHz, mono, 16-bit)
+  POST /enroll            {"kind": "face" | "voice"} – lär in ditt ansikte eller din röst
+  GET  /enroll            hur inlärningen går + om du är inlagd
+  DELETE /enroll?kind=    ta bort ansikte, röst eller allt
 
 Kör:  python3 pi_bridge.py      (eller uvicorn pi_bridge:app --host 127.0.0.1 --port 8000)
 Test utan kamera:  PI_BRIDGE_DEMO=synthetic python3 pi_bridge.py
@@ -55,6 +59,10 @@ app = FastAPI(title="pi_bridge", lifespan=lifespan)
 class StartRequest(BaseModel):
     mode: str
     camera: str
+
+
+class EnrollRequest(BaseModel):
+    kind: str
 
 
 @app.get("/status")
@@ -110,6 +118,44 @@ def cloud():
 def cameras():
     return {"devices": [{"path": p, "name": n} for p, n in list_video_devices()],
             "sources": list(CAMERAS), "modes": {k: m.label for k, m in MODES.items()}}
+
+
+# ------------------------------------------------------- ljud och jag-profil
+
+@app.websocket("/audio")
+async def audio(websocket: WebSocket):
+    await websocket.accept()
+    hub = engine.persona.audio
+    hub.connected = True
+    log.info("Mikrofonen i appen är ansluten")
+    try:
+        while True:
+            hub.feed(await websocket.receive_bytes())
+    except (WebSocketDisconnect, RuntimeError, KeyError):
+        pass
+    finally:
+        hub.connected = False
+        log.info("Mikrofonen i appen kopplades från")
+
+
+@app.post("/enroll")
+def enroll(req: EnrollRequest):
+    try:
+        engine.persona.enroll_start(req.kind, engine.running)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return engine.persona.enroll_status()
+
+
+@app.get("/enroll")
+def enroll_status():
+    return engine.persona.enroll_status()
+
+
+@app.delete("/enroll")
+def enroll_delete(kind: str | None = None):
+    engine.persona.profile.clear(kind if kind in ("face", "voice") else None)
+    return engine.persona.enroll_status()
 
 
 # ----------------------------------------------------------------- loggar

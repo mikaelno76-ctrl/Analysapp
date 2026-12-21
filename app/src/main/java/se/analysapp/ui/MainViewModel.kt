@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import se.analysapp.BuildConfig
 import se.analysapp.data.ApiResult
+import se.analysapp.data.EnrollStatus
 import se.analysapp.data.OkHttpPiApi
 import se.analysapp.data.PiApi
 import se.analysapp.live.LiveAnalysis
@@ -37,6 +38,11 @@ data class UiState(
     val detector: String? = null,
     val cloudEnabled: Boolean = false,
     val cloudCallsToday: Int = 0,
+    val audioReceiving: Boolean = false,
+    val asrReady: Boolean = false,
+    val faceEnrolled: Boolean = false,
+    val voiceEnrolled: Boolean = false,
+    val enroll: EnrollStatus? = null,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -50,6 +56,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val events: StateFlow<List<PiEvent>> = LiveRepository.events
     val liveConnected: StateFlow<Boolean> = LiveRepository.connected
     val notifyLevel: StateFlow<NotifyLevel> = AppSettings.notifyLevel
+    val audioEnabled: StateFlow<Boolean> = AppSettings.audioEnabled
 
     private var pollJob: Job? = null
 
@@ -87,6 +94,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         detector = st.detector,
                         cloudEnabled = st.cloudEnabled,
                         cloudCallsToday = st.cloudCallsToday,
+                        audioReceiving = st.audioReceiving,
+                        asrReady = st.asrReady,
+                        faceEnrolled = st.faceEnrolled,
+                        voiceEnrolled = st.voiceEnrolled,
                         message = if (stoppedByPi) st.lastError else s.message,
                         isError = if (stoppedByPi) true else s.isError,
                     )
@@ -103,6 +114,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectMode(mode: AnalysisMode) = _state.update { it.copy(mode = mode) }
 
     fun setNotifyLevel(level: NotifyLevel) = AppSettings.setNotifyLevel(getApplication(), level)
+
+    /** Anropas först när mikrofonbehörigheten är klar (MainActivity frågar). */
+    fun setAudioEnabled(on: Boolean) {
+        AppSettings.setAudioEnabled(getApplication(), on)
+        if (_state.value.running) LiveMonitorService.audioChanged(getApplication())
+    }
+
+    /** Lär in ditt ansikte ("face") eller din röst ("voice"); följer förloppet tills det är klart. */
+    fun enroll(kind: String) {
+        viewModelScope.launch {
+            when (val r = api.enrollStart(kind)) {
+                is ApiResult.Error -> _state.update { it.copy(message = r.message, isError = true) }
+                is ApiResult.Ok -> {
+                    _state.update { it.copy(enroll = r.value, message = null, isError = false) }
+                    while (true) {
+                        delay(700)
+                        val st = api.enrollStatus()
+                        if (st !is ApiResult.Ok) break
+                        _state.update {
+                            it.copy(enroll = st.value, faceEnrolled = st.value.face, voiceEnrolled = st.value.voice)
+                        }
+                        if (st.value.collecting == null) break
+                    }
+                }
+            }
+        }
+    }
+
+    fun forgetMe() {
+        viewModelScope.launch {
+            val r = api.enrollDelete()
+            if (r is ApiResult.Ok) _state.update {
+                it.copy(enroll = r.value.copy(message = "Din profil är borttagen"), faceEnrolled = false, voiceEnrolled = false)
+            }
+        }
+    }
 
     fun toggleStartStop() {
         val s = _state.value

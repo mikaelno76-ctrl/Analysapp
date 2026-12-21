@@ -1,0 +1,3 @@
+# Ljud och tal (valfritt – utan dessa analyseras bara bild)
+faster-whisper>=1.1      # tal till text med KB-Whisper
+onnxruntime>=1.18        # röstigenkänning (WeSpeaker)

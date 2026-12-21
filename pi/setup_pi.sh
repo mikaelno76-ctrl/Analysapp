@@ -21,6 +21,8 @@ grön "2/6 Python-miljö (.venv, ser Hailos systempaket)"
 [ -d .venv ] || python3 -m venv --system-site-packages .venv
 .venv/bin/pip install --upgrade pip -q
 .venv/bin/pip install -r requirements.txt -q
+.venv/bin/pip install -r requirements-audio.txt -q \
+    || gul "Ljudpaketen gick inte att installera – bild fungerar, men inte tal och röst"
 
 grön "3/6 AI-modeller"
 mkdir -p models
@@ -34,13 +36,37 @@ hämta face_detection_yunet_2023mar.onnx \
 hämta emotion-ferplus-8.onnx \
     https://github.com/onnx/models/raw/main/validated/vision/body_analysis/emotion_ferplus/model/emotion-ferplus-8.onnx
 
+hämta face_recognition_sface_2021dec.onnx \
+    https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
+hämta voxceleb_resnet34_LM.onnx \
+    https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx
+
 # Har hailo-rpi5-examples redan laddat ner ansiktsmodellen? Återanvänd den.
 for EX in "$HOME/hailo-rpi5-examples/resources" "$HOME/hailo-apps-infra/resources" /usr/local/hailo/resources/models/hailo8; do
-    if [ ! -s models/scrfd_2.5g.hef ] && [ -s "$EX/scrfd_2.5g.hef" ]; then
-        cp "$EX/scrfd_2.5g.hef" models/ && echo "  scrfd_2.5g.hef kopierad från $EX"
-    fi
+    for HEF in scrfd_2.5g.hef arcface_mobilefacenet.hef; do
+        if [ ! -s "models/$HEF" ] && [ -s "$EX/$HEF" ]; then
+            cp "$EX/$HEF" models/ && echo "  $HEF kopierad från $EX"
+        fi
+    done
 done
-# Annars: hämta en som passar HailoRT-versionen på Pi:n.
+# Annars: hämta de som passar HailoRT-versionen på Pi:n.
+hämta_hef() {   # hämta_hef <fil>
+    [ -s "models/$1" ] && return 0
+    for V in $ZOO v2.13.0 v2.14.0 v2.15.0 v2.16.0; do
+        URL="https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/ModelZoo/Compiled/$V/hailo8/$1"
+        if curl -fsSL -o "models/$1.tmp" "$URL" && hailortcli parse-hef "models/$1.tmp" >/dev/null 2>&1; then
+            mv "models/$1.tmp" "models/$1"; echo "  $1 ($V) fungerar"; return 0
+        fi
+        rm -f "models/$1.tmp"
+    done
+    gul "Fick inte $1 att fungera – pi_bridge använder processorn för det steget"
+}
+HRT=$(hailortcli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)
+case "$HRT" in
+    4.17) ZOO="v2.11.0" ;; 4.18) ZOO="v2.12.0" ;; 4.19|4.20) ZOO="v2.13.0" ;;
+    4.21) ZOO="v2.15.0" ;; 4.22) ZOO="v2.16.0" ;; 4.23) ZOO="v2.17.0" ;; *) ZOO="v2.13.0" ;;
+esac
+hämta_hef arcface_mobilefacenet.hef
 if [ ! -s models/scrfd_2.5g.hef ]; then
     HRT=$(hailortcli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)
     case "$HRT" in
@@ -60,6 +86,13 @@ if [ ! -s models/scrfd_2.5g.hef ]; then
         echo "  $V passade inte, provar nästa"
     done
     [ -s models/scrfd_2.5g.hef ] || gul "Fick ingen Hailo-modell att fungera – pi_bridge kör då på CPU"
+fi
+
+# Svensk tal-till-text (KB-Whisper) laddas ner en gång till ~/.cache/huggingface
+if .venv/bin/python -c "import faster_whisper" 2>/dev/null; then
+    echo "  hämtar KB-Whisper (svensk tal-till-text, ~150 MB första gången)"
+    .venv/bin/python -c "from faster_whisper import WhisperModel; WhisperModel('KBLab/kb-whisper-base', device='cpu', compute_type='int8')" \
+        >/dev/null 2>&1 && echo "  KB-Whisper klar" || gul "KB-Whisper gick inte att hämta nu – försöker igen när pi_bridge startar"
 fi
 
 grön "4/6 Virtuell kamera för telefonen (v4l2loopback på /dev/video10)"

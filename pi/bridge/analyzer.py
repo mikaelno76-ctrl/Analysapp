@@ -20,6 +20,7 @@ from .detectors import FaceDetector, create_face_detector
 from .emotion import EMOTIONS, VALENCE, create_emotion_classifier, summarize
 from .events import EventBus, EventDetector
 from .modes import MODES, ModeSettings
+from .persona import Persona
 from .recorder import SessionRecorder
 from .tracker import Track, Tracker
 
@@ -40,6 +41,7 @@ class Engine:
         self.recorder = SessionRecorder(cfg)
         self.events.listeners.append(self.recorder.event)
         self.alerts = EventDetector(cfg, self.events)
+        self.persona = Persona(cfg, self.events, self.recorder, self.cloud)
 
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -75,6 +77,7 @@ class Engine:
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.alerts.reset()
         self.cloud.reset_session()
+        self.persona.start_session()
         self.recorder.start(mode_key, camera_key, camera.device)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
@@ -96,7 +99,7 @@ class Engine:
             self.running = False
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
-            self.recorder.stop("stopp")
+            self.recorder.stop("stopp", self.persona.stop_session())
             log.info("STOPP")
 
     def shutdown(self) -> None:
@@ -120,6 +123,7 @@ class Engine:
                 "event_seq": self.events.last_seq,
                 "cloud": {"enabled": self.cloud.enabled, "providers": self.cloud.providers,
                           "calls_today": self.cloud.usage["calls_today"]},
+                **self.persona.status(),
             }
 
     # ---------------------------------------------------------------- loopen
@@ -190,7 +194,7 @@ class Engine:
                     self.camera.close()
                 self.camera, self.running = None, False
             self.events.emit("varning", "error", "Analysen avbröts", failure)
-            self.recorder.stop("fel: " + failure)
+            self.recorder.stop("fel: " + failure, self.persona.stop_session())
 
     # ------------------------------------------------------- ansikten/känslor
 
@@ -213,23 +217,26 @@ class Engine:
 
         self._apply_cloud(tracker.tracks)
         self._ask_cloud(frame, visible, now)
+        self.persona.process_faces(frame, now, visible)
 
-        persons, all_probs = [], []
-        for t in sorted(visible, key=lambda t: t.face.box[0]):     # vänster till höger
+        persons, all_probs, my_probs = [], [], []
+        for t in sorted(visible, key=lambda t: (not t.is_me, t.face.box[0])):   # du först, sen vänster→höger
             x1, y1, x2, y2 = t.face.box
-            p = {"id": t.id, "label": f"Person {t.id}",
+            pid, label = self.persona.label(t)
+            p = {"id": pid, "label": label, "is_me": t.is_me,
                  "box": [round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)],
                  "face_score": round(t.face.score, 3)}
             ep = t.effective_probs()
             if ep is not None:
                 p.update(summarize(ep))
                 p["uncertain"] = self._is_uncertain(t)
-                all_probs.append(ep)
+                (my_probs if t.is_me else all_probs).append(ep)
             if t.cloud and time.time() - t.cloud["time"] < 120:
                 p["cloud"] = t.cloud
             persons.append(p)
 
         group = None
+        all_probs = all_probs or my_probs        # gruppen = de andra; bara du i bild → du
         if all_probs:
             g = np.mean(all_probs, axis=0)
             group = summarize(g)
@@ -238,11 +245,14 @@ class Engine:
             group["uncertain"] = bool(group["confidence"] < self.cfg.uncertain_below)
 
         self.alerts.on_faces(now, visible, group, len(visible))
+        extra = self.persona.after_faces(now, visible, persons)
+        self.persona.tick_speech_age()
         result = {
             "kind": "faces",
             "people_count": len(visible),
             "group": group,
-            "persons": persons if mode.report_individuals else [],
+            "persons": persons if mode.report_individuals else [p for p in persons if p.get("is_me")],
+            **extra,
         }
         return result, self._draw_faces(frame, visible, group)
 
@@ -290,7 +300,7 @@ class Engine:
         for t in visible:
             x1, y1, x2, y2 = t.face.box
             color = (180, 180, 180)
-            text = f"P{t.id}"
+            text = "Du" if t.is_me else f"P{t.identity or t.id}"
             ep = t.effective_probs()
             if ep is not None:
                 v = float(ep @ VALENCE)

@@ -55,6 +55,22 @@ class Config:
     face_score_threshold: float = 0.55
     uncertain_below: float = 0.45   # lägre säkerhet än så = "osäker" (krok för moln-AI senare)
 
+    # --- Ljud (telefonens mikrofon via appen) ---
+    audio_enabled: bool = True
+    asr_model: str = "KBLab/kb-whisper-base"   # "KBLab/kb-whisper-small" = bättre men långsammare
+    asr_compute_type: str = "int8"
+    asr_threads: int = 2
+    asr_language: str = "sv"
+    speaker_onnx: str = "voxceleb_resnet34_LM.onnx"
+
+    # --- Jag-profil (ditt ansikte och din röst, sparas bara på Pi:n) ---
+    profiles_dir: str = str(BASE_DIR / "profiles")
+    arcface_hef: str = "arcface_mobilefacenet.hef"
+    sface_onnx: str = "face_recognition_sface_2021dec.onnx"
+    face_match_threshold: float = 0.40     # högre = strängare "det här är jag"
+    voice_match_threshold: float = 0.55
+    person_match_threshold: float = 0.45   # samma okända person igen under sessionen
+
     # --- Moln-AI (andra åsikt när Pi:n är osäker) ---
     # Nycklar läggs i secrets.env (ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY),
     # aldrig här. Leverantörer utan nyckel hoppas över automatiskt.

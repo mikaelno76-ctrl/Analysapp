@@ -24,7 +24,8 @@ from .config import Config
 log = logging.getLogger("pi_bridge")
 
 CSV_HEADER = ["datum", "start", "slut", "minuter", "läge", "kamera", "snitt_personer", "max_personer",
-              "snitt_valens", "vanligaste_känslor", "händelser", "varningar", "molnanrop", "loggfil"]
+              "snitt_valens", "vanligaste_känslor", "händelser", "varningar", "molnanrop", "loggfil",
+              "min_taltid_andel", "yttranden", "reaktioner_på_mig"]
 
 
 def _sv(x: float, d: int = 2) -> str:
@@ -63,6 +64,7 @@ class SessionRecorder:
             self._events = 0
             self._warnings = 0
             self._cloud = 0
+            self._utterances = 0
             self._write({"type": "start", "time": now.isoformat(timespec="seconds"),
                          "mode": mode, "camera": camera, "device": device})
         log.info("Loggar till %s", self.path)
@@ -105,7 +107,16 @@ class SessionRecorder:
             self._warnings += ev.get("level") == "varning"
             self._cloud += ev.get("kind") == "cloud"
 
-    def stop(self, reason: str = "stopp") -> dict | None:
+    def utterance(self, info: dict) -> None:
+        """Ett yttrande: talare, tonläge, sentiment, nyckelord – aldrig själva texten."""
+        with self._lock:
+            if not self._fh:
+                return
+            self._write({"t": time.strftime("%H:%M:%S"), **info})
+            if info.get("type") == "speech":
+                self._utterances += 1
+
+    def stop(self, reason: str = "stopp", extra: dict | None = None) -> dict | None:
         with self._lock:
             if not self._fh:
                 return None
@@ -119,6 +130,8 @@ class SessionRecorder:
                 "avg_valence": round(self._val_sum / self._val_n, 3) if self._val_n else None,
                 "top_emotions": top, "events": self._events, "warnings": self._warnings,
                 "cloud_answers": self._cloud,
+                "utterances": self._utterances,
+                **(extra or {}),
             }
             self._write({"type": "stop", **summary})
             self._fh.close()
@@ -168,7 +181,11 @@ class SessionRecorder:
                         s["mode"], s["camera"], _sv(s["avg_people"], 1), s["max_people"],
                         _sv(s["avg_valence"]) if s["avg_valence"] is not None else "",
                         ", ".join(s["top_emotions"]), s["events"], s["warnings"], s["cloud_answers"],
-                        str(self.path.relative_to(self.root))])
+                        str(self.path.relative_to(self.root)),
+                        _sv(s["talk_share"] * 100, 0) + " %" if s.get("talk_share") is not None else "",
+                        s.get("utterances", 0),
+                        ", ".join(f"P{k}: {_sv(v['reaction'])}" for k, v in (s.get("relations") or {}).items()
+                                  if v.get("reaction") is not None)])
 
     def _cleanup(self) -> None:
         limit = datetime.now() - timedelta(days=self.cfg.logs_keep_days)

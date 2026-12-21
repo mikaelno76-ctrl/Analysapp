@@ -44,6 +44,10 @@ fun MainScreen(
     onNotifyLevel: (NotifyLevel) -> Unit,
     onOpenLogs: () -> Unit,
     onOpenPreview: () -> Unit,
+    audioEnabled: Boolean,
+    onAudio: (Boolean) -> Unit,
+    onEnroll: (String) -> Unit,
+    onForgetMe: () -> Unit,
 ) {
     // Val kan inte ändras medan analysen kör – stoppa först.
     val locked = state.running || state.busy
@@ -83,6 +87,69 @@ fun MainScreen(
         if (events.isNotEmpty()) {
             Section("Händelser") {
                 events.take(6).forEach { EventRow(it) }
+            }
+        }
+
+        Section("Ljud") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Card)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Lyssna med mikrofonen", color = Color.White, fontSize = 17.sp)
+                    Text(
+                        when {
+                            !audioEnabled -> "Av – bara bild analyseras"
+                            !state.running -> "Startar med analysen"
+                            state.audioReceiving && state.asrReady -> "Tar emot ljud · tal till text klar"
+                            state.audioReceiving -> "Tar emot ljud · tal till text laddar…"
+                            else -> "Ansluter mikrofonen…"
+                        },
+                        color = Muted, fontSize = 13.sp,
+                    )
+                }
+                Switch(checked = audioEnabled, onCheckedChange = onAudio)
+            }
+            Text("Ord och tonläge analyseras på Pi:n. Hela meningar sparas inte.", color = Muted, fontSize = 13.sp)
+        }
+
+        Section("Jag") {
+            Text(
+                buildString {
+                    append(if (state.faceEnrolled) "Ansikte ✓" else "Ansikte –")
+                    append("   ")
+                    append(if (state.voiceEnrolled) "Röst ✓" else "Röst –")
+                },
+                color = Color.White, fontSize = 16.sp,
+            )
+            val collecting = state.enroll?.collecting
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onEnroll("face") },
+                    enabled = state.running && collecting == null,
+                ) { Text("Lär in ansikte") }
+                OutlinedButton(
+                    onClick = { onEnroll("voice") },
+                    enabled = state.running && audioEnabled && collecting == null,
+                ) { Text("Lär in röst") }
+            }
+            state.enroll?.let { e ->
+                if (e.collecting != null) {
+                    LinearProgressIndicator(progress = { e.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+                }
+                if (e.message.isNotBlank()) Text(e.message, color = if (e.collecting != null) Amber else Muted, fontSize = 14.sp)
+            }
+            Text(
+                "Ansikte: starta analysen och titta in i kameran ensam i 4 s. " +
+                    "Röst: slå på mikrofonen och prata i 10 s. Profilen sparas bara på Pi:n.",
+                color = Muted, fontSize = 13.sp,
+            )
+            if (state.faceEnrolled || state.voiceEnrolled) {
+                TextButton(onClick = onForgetMe) { Text("Glöm mig", color = Red) }
             }
         }
 
@@ -220,11 +287,51 @@ private fun LivePanel(a: LiveAnalysis) {
             "Stämning ${signed(g.valence)} · ${trendArrow(g.trend)} ${g.trend} · ${a.peopleCount} pers.",
             color = Color.White, fontSize = 14.sp,
         )
-        if (a.persons.isNotEmpty()) {
+        a.me?.let { MeRow(it, a.talkShare) }
+        a.speech?.takeIf { it.ageSeconds < 60 }?.let { SpeechRow(it) }
+        val others = a.persons.filter { !it.isMe }
+        if (others.isNotEmpty()) {
             HorizontalDivider(color = Color(0xFF2A2F37))
-            a.persons.forEach { PersonRow(it) }
+            others.forEach { PersonRow(it) }
         }
     }
+}
+
+@Composable
+private fun MeRow(me: se.analysapp.live.Me, talkShare: Double?) {
+    if (!me.faceEnrolled && !me.voiceEnrolled) return
+    HorizontalDivider(color = Color(0xFF2A2F37))
+    val v = me.faceValence ?: me.voiceValence
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (v != null) valenceColor(v) else Muted))
+        Spacer(Modifier.width(10.dp))
+        Text(if (me.speaking) "Du 🗣" else "Du", color = Color.White, fontSize = 15.sp,
+            fontWeight = FontWeight.Bold, modifier = Modifier.width(90.dp))
+        Text(
+            listOfNotNull(me.faceEmotion, me.voiceTone?.let { "ton: $it" }).joinToString(" · ").ifBlank { "syns/hörs inte" },
+            color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f),
+        )
+    }
+    talkShare?.let {
+        Text("Din taltid ${pct(it)}", color = Muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun SpeechRow(sp: se.analysapp.live.Speech) {
+    val who = when (sp.speaker) { "jag" -> "Du"; "annan" -> "Annan"; else -> "Någon" }
+    val mood = sp.valence?.let { if (it > 0.2) "positivt" else if (it < -0.2) "negativt" else "neutralt" }
+    Text(
+        buildString {
+            append("Senast: $who · ${sp.tone}")
+            mood?.let { append(" · $it") }
+            if (sp.irony == true) append(" · ironiskt")
+            else if (sp.mismatch) append(" · ord och ton går isär")
+            if (sp.cloudUsed) append(" ☁")
+        },
+        color = Color.White, fontSize = 14.sp,
+    )
+    if (sp.keywords.isNotEmpty()) Text(sp.keywords.joinToString(" · "), color = Muted, fontSize = 13.sp)
 }
 
 @Composable
@@ -267,6 +374,17 @@ private fun PersonRow(p: PersonMood) {
         p.cloudEmotion?.let {
             Text("☁ $it", color = Accent, fontSize = 13.sp)
         }
+    }
+    p.relation?.let { r ->
+        val parts = buildList {
+            r.reaction?.let { add("reagerar ${signed(it)}") }
+            r.mirroring?.let { add(if (it >= 0) "speglar dig ${pct(it)}" else "går emot dig ${pct(-it)}") }
+            r.attitude?.let { add("hållning ${signed(it)} ${trendArrow(if (r.trend == "varmare") "stigande" else if (r.trend == "kallare") "sjunkande" else "stabil")}") }
+        }
+        if (parts.isNotEmpty()) Text(
+            parts.joinToString(" · "), color = Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(start = 20.dp),
+        )
     }
 }
 

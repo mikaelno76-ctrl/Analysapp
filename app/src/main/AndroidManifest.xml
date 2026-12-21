@@ -7,6 +7,9 @@
     <!-- Bakgrundstjänst som håller kontakten med Pi:n medan analysen kör -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Mikrofonen: ljudet skickas till Pi:n för analys av tal och tonläge -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <application
         android:allowBackup="true"
@@ -31,7 +34,7 @@
         <service
             android:name=".live.LiveMonitorService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Tar emot analysresultat från en USB-ansluten Raspberry Pi och visar aviseringar" />

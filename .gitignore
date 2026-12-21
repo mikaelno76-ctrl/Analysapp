@@ -14,3 +14,4 @@ pi/models/*
 pi/secrets.env
 pi/logs/
 pi/.venv/
+pi/profiles/

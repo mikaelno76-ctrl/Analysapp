@@ -112,7 +112,7 @@ class CloudAdvisor:
         self._last_call = now
         self._busy.set()
         try:
-            self._jobs.put_nowait((image, fresh))
+            self._jobs.put_nowait(("faces", image, fresh))
         except queue.Full:
             self._busy.clear()
             return False
@@ -181,11 +181,100 @@ class CloudAdvisor:
 
     def _worker(self) -> None:
         while True:
-            image, reqs = self._jobs.get()
+            kind, payload, extra = self._jobs.get()
             try:
-                self._ask_chain(image, reqs)
+                if kind == "faces":
+                    self._ask_chain(payload, extra)
+                else:
+                    self._ask_text_chain(payload, extra)
             finally:
                 self._busy.clear()
+
+    # -------------------------------------------------------- text (tal)
+
+    def maybe_ask_text(self, info: dict, callback) -> bool:
+        """
+        Tolka ett kort yttrande i molnet. info: text, speaker, tone, face. Bara texten
+        (oftast 5–30 ord) och några ord om tonläget skickas – aldrig ljudet.
+        callback(dict | None) anropas i moln-tråden med {"s", "e", "i"}.
+        """
+        if not self.enabled or self._busy.is_set():
+            return False
+        now = time.monotonic()
+        if now - self._last_call < self.cfg.cloud_min_interval_s:
+            return False
+        self._roll_day()
+        if self.usage["calls_today"] >= self.cfg.cloud_max_calls_per_day:
+            return False
+        self._last_call = now
+        self._busy.set()
+        try:
+            self._jobs.put_nowait(("text", info, callback))
+        except queue.Full:
+            self._busy.clear()
+            return False
+        return True
+
+    def _ask_text_chain(self, info: dict, callback) -> None:
+        prompt = (f"Swedish speech ({info.get('speaker', 'someone')}). Voice tone: {info.get('tone', '?')}. "
+                  f"Face: {info.get('face', 'not visible')}. Text: \"{info['text'][:300]}\". "
+                  f"Judge the speaker's real feeling. Emotions: {', '.join(EN_LABELS)}. "
+                  'Reply ONLY JSON: {"s":<-1..1 sentiment>,"e":"<emotion>","i":<true if ironic/sarcastic>}')
+        for provider in self.providers:
+            t0 = time.monotonic()
+            try:
+                text, tin, tout = getattr(self, f"_text_{provider}")(prompt)
+            except Exception as e:  # noqa: BLE001
+                self.usage["last_error"] = f"{provider}: {e}"[:300]
+                log.warning("Moln-AI (text) %s misslyckades: %s", provider, e)
+                continue
+            self._count(provider, tin, tout, time.monotonic() - t0)
+            m = re.search(r"\{.*\}", text, re.S)
+            try:
+                d = json.loads(m.group(0)) if m else None
+                result = {"s": max(-1.0, min(1.0, float(d.get("s", 0)))),
+                          "e": EMOTIONS[EN_TO_INDEX[str(d.get("e", "neutral")).lower()]]
+                          if str(d.get("e", "")).lower() in EN_TO_INDEX else None,
+                          "i": bool(d.get("i", False)), "provider": provider}
+            except (TypeError, ValueError, AttributeError):
+                continue
+            callback(result)
+            return
+        callback(None)
+
+    def _text_anthropic(self, prompt: str):
+        data = self._post(
+            "https://api.anthropic.com/v1/messages",
+            {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
+            {"model": self.cfg.cloud_models["anthropic"], "max_tokens": 40,
+             "messages": [{"role": "user", "content": prompt}]})
+        u = data.get("usage", {})
+        return "".join(b.get("text", "") for b in data.get("content", [])), u.get("input_tokens", 0), u.get("output_tokens", 0)
+
+    def _text_gemini(self, prompt: str):
+        model = self.cfg.cloud_models["gemini"]
+        data = self._post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            {"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+            {"contents": [{"parts": [{"text": prompt}]}],
+             "generationConfig": {"maxOutputTokens": 300, "responseMimeType": "application/json"}})
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        u = data.get("usageMetadata", {})
+        return "".join(p.get("text", "") for p in parts), u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0)
+
+    def _text_openai(self, prompt: str):
+        body = {"model": self.cfg.cloud_models["openai"], "max_completion_tokens": 300,
+                "reasoning_effort": "minimal", "messages": [{"role": "user", "content": prompt}]}
+        headers = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+        try:
+            data = self._post("https://api.openai.com/v1/chat/completions", headers, body)
+        except RuntimeError as e:
+            if "reasoning_effort" not in str(e):
+                raise
+            body.pop("reasoning_effort")
+            data = self._post("https://api.openai.com/v1/chat/completions", headers, body)
+        u = data.get("usage", {})
+        return data["choices"][0]["message"].get("content") or "", u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
 
     def _ask_chain(self, image: bytes, reqs: list[CloudRequest]) -> None:
         b64 = base64.b64encode(image).decode()
