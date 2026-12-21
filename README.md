@@ -57,6 +57,40 @@ Personer med låg säkerhet markeras `"uncertain": true`, där moln-AI kan koppl
 
 Inställningar: kopiera `pi/config.example.json` till `pi/config.json`.
 
+## Moln-AI när Pi:n är osäker
+
+Lägg en eller flera API-nycklar i `pi/secrets.env` (skapas av `setup_pi.sh`) och kör
+`sudo systemctl restart pi-bridge`. Leverantörer utan nyckel hoppas över.
+
+Så hålls kostnaden nere:
+- Molnet tillfrågas bara när en person varit osäker i **4 sekunder** i sträck.
+- Upp till **4 ansikten i en enda bild** (112 px per ansikte) per anrop, aldrig hela bilden.
+- Kort fråga på engelska och ett kort JSON-svar (högst ~50–110 tokens ut).
+- Spärrar: minst 10 s mellan anrop, samma person högst 1 gång/minut, **200 anrop/dygn**.
+- Svaret hänger kvar i 90 s och klingar av, så samma person frågas inte om i onödan.
+- Kedja: `anthropic` → `gemini` → `openai`. Svarar den första inte provas nästa.
+
+Förbrukningen syns i `GET /cloud` och i appens statusrad. Modeller och kvoter ändras i `config.json`.
+
+## Få ut informationen
+
+| Var | Vad | Hur |
+|---|---|---|
+| Appen, live | Gruppens känsla, valensstapel, trend, varje person (☁ = moln-AI:s svar) | Syns medan analysen kör |
+| Telefonens aviseringar | Varningar (stark negativ känsla i 3 s, stämningen sjunker, fel) och info | Välj Alla / Viktiga / Av i appen. Följer med till klockan om den speglar telefonen |
+| Pi:ns loggar | En rad per sekund + alla händelser (`.jsonl`), summering per session (`.json`) | `pi/logs/ÅÅÅÅ-MM-DD/` |
+| Excel | `sessions.csv`: en rad per session med längd, antal personer, snittvalens, vanligaste känslor | Knappen "Öppna loggar" i appen → ladda ner |
+| Webbläsaren i telefonen | Loggsida, senaste bilden, moln-förbrukning | `http://127.0.0.1:8000/logs` |
+
+Varningarnas känslighet ställs in i `config.json` (`alert_strong_emotion`, `alert_mood_shift` …).
+
+## Byte från den gamla pi_bridge.py
+
+`setup_pi.sh` ersätter den gamla `pi-bridge.service` (som pekade på `/home/mikael/pi_bridge.py`)
+och flyttar undan udev-regeln `99-adb-reverse.rules`, eftersom den startar adb som root och
+krockar med tjänsten `adb-reverse`. Den gamla filen ligger kvar orörd i `/home/mikael`.
+API:t är bakåtkompatibelt: samma `/status`, `/start`, `/stop`, samma kameranycklar och `/dev/video10`.
+
 ## API som appen använder
 
 | Anrop | Body | Används till |
@@ -65,8 +99,11 @@ Inställningar: kopiera `pi/config.example.json` till `pi/config.json`.
 | `POST /start` | `{"mode": "dialog", "camera": "phone_v4l2"}` | Startknappen |
 | `POST /stop` | `{}` | Stoppknappen |
 | `GET /latest` | – | Senaste analysen (JSON) |
-| `WS /ws` | – | Ström av analyser, för en framtida live-vy |
+| `WS /ws` | – | Ström: `{"type":"analysis"}` och `{"type":"event"}` |
 | `GET /preview.jpg` | – | Senaste bilden med rutor och känslor |
+| `GET /events?since=N` | – | Händelser efter nummer N |
+| `GET /logs` | – | Loggsida (HTML), `?format=json` för data |
+| `GET /cloud` | – | Moln-AI: leverantörer och dagens förbrukning |
 | `GET /cameras` | – | Vilka kameror Pi:n ser (felsökning) |
 
 Lägen: `dialog`, `sittande_grupp`, `stor_grupp`
