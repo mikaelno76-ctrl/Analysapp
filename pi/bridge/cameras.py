@@ -208,23 +208,35 @@ class PhoneCamera(V4L2Camera):
                 PhoneCamera._help_text = ""
         return flag in PhoneCamera._help_text
 
+    def _attempts(self) -> list[list[str]]:
+        """Olika telefoner klarar olika inställningar – vi provar från bäst till enklast."""
+        facing = f"--camera-facing={self.cfg.phone_camera_facing}"
+        first = [facing, f"--camera-fps={self.cfg.phone_camera_fps}"]
+        if self.cfg.phone_camera_size:
+            first.append(f"--camera-size={self.cfg.phone_camera_size}")
+        else:
+            first += ["--max-size=1280", "--camera-ar=16:9"]   # telefonen väljer närmaste storlek
+        return [first, [facing, "--max-size=1280"], [facing], ["--camera-id=0"]]
+
     def open(self) -> None:
         dev = self.cfg.phone_v4l2_device
         if not Path(dev).exists():
             raise CameraError(f"{dev} saknas – v4l2loopback är inte laddad (kör setup_pi.sh)")
         if not shutil.which(self.cfg.scrcpy_path):
             raise CameraError("scrcpy är inte installerat (kör setup_pi.sh)")
+        last_error = "okänt fel"
+        for extra in self._attempts():
+            try:
+                self._open_with(dev, extra)
+                return
+            except CameraError as e:
+                last_error = str(e)
+                log.warning("Telefonkamera med %s gick inte: %s", " ".join(extra), last_error[-200:])
+        raise CameraError(f"Telefonens kamera startade inte. Är telefonen upplåst? Senaste fel: {last_error[-300:]}")
 
-        cmd = [
-            self.cfg.scrcpy_path,
-            "--video-source=camera",
-            f"--camera-facing={self.cfg.phone_camera_facing}",
-            f"--camera-size={self.cfg.phone_camera_size}",
-            f"--v4l2-sink={dev}",
-            "--no-playback",
-            "--no-audio",
-            "--no-control",
-        ]
+    def _open_with(self, dev: str, extra: list[str]) -> None:
+        cmd = [self.cfg.scrcpy_path, "--video-source=camera", *extra, f"--v4l2-sink={dev}",
+               "--no-playback", "--no-audio", "--no-control"]
         if self._supports("--no-window"):       # scrcpy 3.0+: skapa inget fönster alls
             cmd.append("--no-window")
         # Pi:n har ingen skärm i tjänsten – säg åt SDL att inte leta efter någon.
@@ -236,17 +248,18 @@ class PhoneCamera(V4L2Camera):
         deadline = time.monotonic() + self.cfg.camera_open_timeout_s
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                output = (self.proc.stdout.read() if self.proc.stdout else "")[-400:]
+                output = (self.proc.stdout.read() if self.proc.stdout else "")
                 self.proc = None
-                raise CameraError(f"scrcpy stängdes: {output.strip() or 'okänt fel'}")
+                errors = [ln for ln in output.splitlines() if "ERROR" in ln or "error" in ln.lower()]
+                raise CameraError(" / ".join(errors[-3:]) or output.strip()[-300:] or "scrcpy stängdes")
             cap = _try_open(dev, self.cfg.capture_width, self.cfg.capture_height)
             if cap:
                 self.cap, self.device = cap, dev
-                log.info("Telefonkamera aktiv via %s", dev)
+                log.info("Telefonkamera aktiv via %s (%s)", dev, " ".join(extra))
                 return
             time.sleep(0.4)
         self.close()
-        raise CameraError("Telefonens kamera svarade inte i tid (Android 12+ krävs)")
+        raise CameraError("svarade inte i tid")
 
     def close(self) -> None:
         super().close()

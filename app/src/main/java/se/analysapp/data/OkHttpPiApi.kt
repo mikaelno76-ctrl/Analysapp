@@ -89,7 +89,7 @@ class OkHttpPiApi(
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(2, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)   // /start kan ta en stund när modellen laddas
+            .readTimeout(40, TimeUnit.SECONDS)   // /start kan prova flera kamerainställningar
             .writeTimeout(5, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()

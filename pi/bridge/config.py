@@ -45,7 +45,8 @@ class Config:
     thermal_crop_top_half: bool = False  # vissa värmekameror (TC001/P2) skickar bild+data staplat
     phone_v4l2_device: str = "/dev/video10"   # v4l2loopback-enheten scrcpy skriver till
     phone_camera_facing: str = "back"         # "back" eller "front"
-    phone_camera_size: str = "1280x720"
+    phone_camera_size: str = ""               # tomt = telefonen väljer, t.ex. "1920x1080" för att tvinga
+    phone_camera_fps: int = 15
     scrcpy_path: str = "scrcpy"
     camera_open_timeout_s: float = 8.0
 
