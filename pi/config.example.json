@@ -1,0 +1,9 @@
+{
+  "_kommentar": "Kopiera till config.json och ändra bara det som behövs. Rader som börjar med _ ignoreras.",
+  "usb_cam_device": "auto",
+  "thermal_cam_device": "auto",
+  "thermal_crop_top_half": false,
+  "phone_camera_facing": "back",
+  "phone_camera_size": "1280x720",
+  "face_score_threshold": 0.55
+}

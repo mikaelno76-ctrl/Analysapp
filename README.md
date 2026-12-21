@@ -14,18 +14,48 @@ Telefon (appen)  --http://127.0.0.1:8000-->  USB-kabel (adb reverse)  -->  Pi: p
 
 ## Kom igång
 
-### 1. På Pi:n
+### 1. På Pi:n (en gång)
 ```bash
-sudo apt install adb
-pip install fastapi uvicorn
-cd pi
-python3 pi_bridge_test.py        # test-API, byt mot riktiga pi_bridge.py senare
-./keep_adb_reverse.sh            # i ett annat fönster – håller USB-kopplingen vid liv
+git clone https://github.com/mikaelno76-ctrl/Analysapp.git
+cd Analysapp/pi
+./setup_pi.sh
 ```
-Första gången: godkänn "Tillåt USB-felsökning" på telefonen.
+Skriptet installerar allt, hämtar AI-modellerna (rätt Hailo-version väljs automatiskt),
+fixar telefonkameran och lägger in två tjänster som startar av sig själva vid uppstart:
+`pi-bridge` (API:t) och `adb-reverse` (USB-kopplingen). Första gången: godkänn
+"Tillåt USB-felsökning" på telefonen.
+
+Loggar: `journalctl -u pi-bridge -f` · Omstart: `sudo systemctl restart pi-bridge`
+
+Test utan kamera: `PI_BRIDGE_DEMO=synthetic .venv/bin/python pi_bridge.py`
+(eller sökvägen till en videofil i stället för `synthetic`).
 
 ### 2. Bygg appen
 Öppna mappen i Android Studio → vänta på Gradle-synk → tryck ▶ Run.
+
+## Hur analysen fungerar (pi/)
+
+```
+kamera ─► ansikten (Hailo-8: SCRFD) ─► uppräta ansiktet ─► känslor (FER+, 8 st)
+                                                         ─► följ person över tid (utjämning)
+                                                         ─► grupp: snitt, valens, trend
+```
+
+| Läge | Max ansikten | Detalj |
+|---|---|---|
+| `dialog` | 2 | Varje person, snabb uppdatering |
+| `sittande_grupp` | 12 | Varje person + gruppen |
+| `stor_grupp` | 60 | Bara gruppens stämning |
+
+Värmekameran ger ingen känsloläsning: den räknar varma områden (troliga personer)
+och följer en relativ "värmenivå" över tid. Bilden är okalibrerad.
+
+Saknas Hailo-modellen faller pi_bridge tillbaka på CPU (YuNet, sist Haar), så det
+fungerar alltid men långsammare. `GET /status` visar vilken detektor som används.
+
+Personer med låg säkerhet markeras `"uncertain": true`, där moln-AI kan kopplas in senare.
+
+Inställningar: kopiera `pi/config.example.json` till `pi/config.json`.
 
 ## API som appen använder
 
@@ -34,6 +64,10 @@ Första gången: godkänn "Tillåt USB-felsökning" på telefonen.
 | `GET /status` | – | Var 3:e sekund. Svar 200 = grön lampa. Valfritt fält `running: true/false` |
 | `POST /start` | `{"mode": "dialog", "camera": "phone_v4l2"}` | Startknappen |
 | `POST /stop` | `{}` | Stoppknappen |
+| `GET /latest` | – | Senaste analysen (JSON) |
+| `WS /ws` | – | Ström av analyser, för en framtida live-vy |
+| `GET /preview.jpg` | – | Senaste bilden med rutor och känslor |
+| `GET /cameras` | – | Vilka kameror Pi:n ser (felsökning) |
 
 Lägen: `dialog`, `sittande_grupp`, `stor_grupp`
 Kameror: `phone_v4l2`, `usb_cam`, `thermal_cam`
@@ -50,6 +84,16 @@ app/src/main/java/se/analysapp/
 ├── ui/MainViewModel.kt     ← logik: pollning, start/stopp
 ├── ui/MainScreen.kt        ← utseendet
 └── MainActivity.kt
+
+pi/
+├── pi_bridge.py            ← API:t (FastAPI)
+├── bridge/cameras.py       ← ny kameratyp = ny klass + en rad i CAMERAS
+├── bridge/modes.py         ← nytt läge = en ny rad i MODES
+├── bridge/detectors.py     ← Hailo-8 SCRFD + CPU-reserv
+├── bridge/emotion.py       ← känslomodellen
+├── bridge/tracker.py       ← följer personer mellan bildrutor
+├── bridge/analyzer.py      ← motorn som binder ihop allt
+└── setup_pi.sh             ← installerar allt
 ```
 
 ## Färdig APK utan Android Studio

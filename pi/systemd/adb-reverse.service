@@ -1,0 +1,12 @@
+[Unit]
+Description=Håller adb reverse tcp:8000 vid liv för Analysapp
+After=network.target
+
+[Service]
+User=@USER@
+ExecStart=@DIR@/keep_adb_reverse.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

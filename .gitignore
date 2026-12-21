@@ -8,3 +8,6 @@ build/
 .externalNativeBuild
 .cxx
 __pycache__/
+pi/config.json
+pi/models/*
+!pi/models/.gitkeep

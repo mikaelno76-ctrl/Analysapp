@@ -1,0 +1,4 @@
+# numpy tas från systemet (Hailos Python-paket är byggt mot den) – installera inte en egen.
+fastapi>=0.110
+uvicorn>=0.29
+opencv-python-headless==4.10.0.84
