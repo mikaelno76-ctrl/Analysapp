@@ -73,16 +73,24 @@ fi
 grön "5/6 scrcpy (telefonens kamera, kräver version 2.2+)"
 scrcpy_ok() { command -v scrcpy >/dev/null && \
     scrcpy --version 2>/dev/null | head -1 | awk '{split($2,v,"."); exit !(v[1]>2 || (v[1]==2 && v[2]>=2))}'; }
-if ! scrcpy_ok; then sudo apt install -y scrcpy || true; fi
+if ! scrcpy_ok; then sudo apt install -y scrcpy 2>/dev/null || true; fi
 if ! scrcpy_ok; then
-    echo "  apt-versionen är för gammal – bygger scrcpy från källkod (några minuter)"
-    sudo apt install -y ffmpeg libsdl2-2.0-0 wget gcc git pkg-config meson ninja-build \
-        libsdl2-dev libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
-        libswresample-dev libusb-1.0-0 libusb-1.0-0-dev
-    rm -rf /tmp/scrcpy && git clone --depth 1 https://github.com/Genymobile/scrcpy /tmp/scrcpy
-    (cd /tmp/scrcpy && ./install_release.sh)
+    echo "  apt-versionen saknas eller är för gammal – bygger scrcpy från källkod (några minuter)"
+    sudo apt install -y ffmpeg wget gcc git pkg-config meson ninja-build cmake \
+        libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
+        libswresample-dev libusb-1.0-0 libusb-1.0-0-dev || true
+    # Nya scrcpy (4.0+) kräver SDL3. Finns den inte i apt bygger vi sista SDL2-versionen.
+    if sudo apt install -y libsdl3-dev 2>/dev/null; then
+        TAG=""
+    else
+        sudo apt install -y libsdl2-dev
+        TAG="--branch v3.3.4"
+    fi
+    rm -rf /tmp/scrcpy && git clone --depth 1 $TAG https://github.com/Genymobile/scrcpy /tmp/scrcpy
+    (cd /tmp/scrcpy && ./install_release.sh) \
+        || gul "scrcpy gick inte att bygga – telefonkameran fungerar inte än, men allt annat gör det"
 fi
-scrcpy --version | head -1
+scrcpy --version 2>/dev/null | head -1 || true
 
 grön "6/6 Tjänster som startar automatiskt"
 # Den gamla udev-regeln startar adb som root, vilket krockar med adb-reverse-tjänsten
