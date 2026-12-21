@@ -247,7 +247,8 @@ class PhoneCamera(V4L2Camera):
         log.info("Telefonens kameror: %s", ", ".join(f"{i} ({f})" for i, f, _ in cams))
         remembered = self._remembered_id()
         want = self.cfg.phone_camera_facing
-        cams.sort(key=lambda c: (c[0] != remembered, c[1] != want, c[1] == "external"))
+        # Rätt riktning går alltid först; minnet avgör bara ordningen inom den.
+        cams.sort(key=lambda c: (c[1] != want, c[0] != remembered, c[1] == "external"))
         return [(cam_id, [f"--camera-id={cam_id}", *size]) for cam_id, _f, _fps in cams]
 
     def _env(self) -> dict:

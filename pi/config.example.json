@@ -3,7 +3,7 @@
   "phone_v4l2_device": "/dev/video10",
   "usb_cam_device": "auto",
   "thermal_cam_device": "auto",
-  "phone_camera_facing": "back",
+  "phone_camera_facing": "front",
 
   "_moln": "Leverantörer provas i ordning. Byt modell om en version försvinner.",
   "cloud_enabled": true,
