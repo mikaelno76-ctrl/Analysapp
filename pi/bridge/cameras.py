@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -208,15 +209,40 @@ class PhoneCamera(V4L2Camera):
                 PhoneCamera._help_text = ""
         return flag in PhoneCamera._help_text
 
+    def list_cameras(self) -> list[tuple[str, str, list[int]]]:
+        """Frågar telefonen vilka kameror den har: [(id, riktning, fps-lista), ...]."""
+        try:
+            out = subprocess.run([self.cfg.scrcpy_path, "--list-cameras"], capture_output=True,
+                                 text=True, timeout=15, env=self._env()).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return parse_camera_list(out)
+
     def _attempts(self) -> list[list[str]]:
         """Olika telefoner klarar olika inställningar – vi provar från bäst till enklast."""
-        facing = f"--camera-facing={self.cfg.phone_camera_facing}"
-        first = [facing, f"--camera-fps={self.cfg.phone_camera_fps}"]
-        if self.cfg.phone_camera_size:
-            first.append(f"--camera-size={self.cfg.phone_camera_size}")
-        else:
-            first += ["--max-size=1280", "--camera-ar=16:9"]   # telefonen väljer närmaste storlek
-        return [first, [facing, "--max-size=1280"], [facing], ["--camera-id=0"]]
+        cams = self.list_cameras()
+        if not cams:   # kunde inte lista – gissa som förut
+            facing = f"--camera-facing={self.cfg.phone_camera_facing}"
+            return [[facing, "--max-size=1280"], [facing]]
+        want = self.cfg.phone_camera_facing
+        cams.sort(key=lambda c: (c[1] != want, c[1] == "external"))
+        log.info("Telefonens kameror: %s", ", ".join(f"{i} ({f})" for i, f, _ in cams))
+        attempts = []
+        for cam_id, _facing, fps in cams:
+            base = [f"--camera-id={cam_id}"]
+            if self.cfg.phone_camera_size:
+                base.append(f"--camera-size={self.cfg.phone_camera_size}")
+            else:
+                base.append("--max-size=1280")
+            if self.cfg.phone_camera_fps in fps:
+                attempts.append(base + [f"--camera-fps={self.cfg.phone_camera_fps}"])
+            attempts.append(base)
+        return attempts[:5]
+
+    def _env(self) -> dict:
+        # Pi:n har ingen skärm i tjänsten – säg åt SDL att inte leta efter någon.
+        return {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_VIDEODRIVER": "dummy",
+                "SDL_AUDIO_DRIVER": "dummy", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp")}
 
     def open(self) -> None:
         dev = self.cfg.phone_v4l2_device
@@ -239,9 +265,7 @@ class PhoneCamera(V4L2Camera):
                "--no-playback", "--no-audio", "--no-control"]
         if self._supports("--no-window"):       # scrcpy 3.0+: skapa inget fönster alls
             cmd.append("--no-window")
-        # Pi:n har ingen skärm i tjänsten – säg åt SDL att inte leta efter någon.
-        env = {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_VIDEODRIVER": "dummy",
-               "SDL_AUDIO_DRIVER": "dummy", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp")}
+        env = self._env()
         log.info("Startar: %s", " ".join(cmd))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
@@ -270,6 +294,15 @@ class PhoneCamera(V4L2Camera):
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.proc = None
+
+
+def parse_camera_list(text: str) -> list[tuple[str, str, list[int]]]:
+    """Tolkar raden '--camera-id=3    (front, 3216x2208, fps=[15, 20, 24, 30])' från scrcpy."""
+    cams = []
+    for m in re.finditer(r"--camera-id=(\S+)\s+\((\w+)[^)]*?fps=[\[{]([\d,\s]*)[\]}]", text):
+        fps = [int(x) for x in re.findall(r"\d+", m.group(3))]
+        cams.append((m.group(1), m.group(2), fps))
+    return cams
 
 
 class DemoCamera(CameraSource):
