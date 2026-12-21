@@ -7,6 +7,7 @@ CAMERAS längst ner – och samma värde i appens CameraSource.kt.
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -196,6 +197,17 @@ class PhoneCamera(V4L2Camera):
     def candidates(self) -> list[str]:
         return [self.cfg.phone_v4l2_device]
 
+    _help_text: str | None = None
+
+    def _supports(self, flag: str) -> bool:
+        if PhoneCamera._help_text is None:
+            try:
+                PhoneCamera._help_text = subprocess.run(
+                    [self.cfg.scrcpy_path, "--help"], capture_output=True, text=True, timeout=5).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                PhoneCamera._help_text = ""
+        return flag in PhoneCamera._help_text
+
     def open(self) -> None:
         dev = self.cfg.phone_v4l2_device
         if not Path(dev).exists():
@@ -211,9 +223,15 @@ class PhoneCamera(V4L2Camera):
             f"--v4l2-sink={dev}",
             "--no-playback",
             "--no-audio",
+            "--no-control",
         ]
+        if self._supports("--no-window"):       # scrcpy 3.0+: skapa inget fönster alls
+            cmd.append("--no-window")
+        # Pi:n har ingen skärm i tjänsten – säg åt SDL att inte leta efter någon.
+        env = {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_VIDEODRIVER": "dummy",
+               "SDL_AUDIO_DRIVER": "dummy", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp")}
         log.info("Startar: %s", " ".join(cmd))
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
         deadline = time.monotonic() + self.cfg.camera_open_timeout_s
         while time.monotonic() < deadline:
