@@ -1,9 +1,20 @@
 {
   "_kommentar": "Kopiera till config.json och ändra bara det som behövs. Rader som börjar med _ ignoreras.",
+  "phone_v4l2_device": "/dev/video10",
   "usb_cam_device": "auto",
   "thermal_cam_device": "auto",
-  "thermal_crop_top_half": false,
   "phone_camera_facing": "back",
-  "phone_camera_size": "1280x720",
-  "face_score_threshold": 0.55
+
+  "_moln": "Leverantörer provas i ordning. Byt modell om en version försvinner.",
+  "cloud_enabled": true,
+  "cloud_providers": ["anthropic", "gemini", "openai"],
+  "cloud_models": {"anthropic": "claude-haiku-5-5", "gemini": "gemini-flash-lite-latest", "openai": "gpt-5-mini"},
+  "cloud_max_calls_per_day": 200,
+  "cloud_uncertain_seconds": 4.0,
+
+  "_varningar": "Hur känsliga aviseringarna är",
+  "alert_strong_emotion": 0.6,
+  "alert_strong_seconds": 3.0,
+  "alert_mood_shift": 0.3,
+  "logs_keep_days": 30
 }

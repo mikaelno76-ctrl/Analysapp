@@ -11,3 +11,6 @@ __pycache__/
 pi/config.json
 pi/models/*
 !pi/models/.gitkeep
+pi/secrets.env
+pi/logs/
+pi/.venv/

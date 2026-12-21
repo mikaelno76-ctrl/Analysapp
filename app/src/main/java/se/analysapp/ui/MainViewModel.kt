@@ -1,6 +1,7 @@
 package se.analysapp.ui
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,8 +15,14 @@ import se.analysapp.BuildConfig
 import se.analysapp.data.ApiResult
 import se.analysapp.data.OkHttpPiApi
 import se.analysapp.data.PiApi
+import se.analysapp.live.LiveAnalysis
+import se.analysapp.live.LiveMonitorService
+import se.analysapp.live.LiveRepository
+import se.analysapp.live.PiEvent
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.settings.AppSettings
+import se.analysapp.settings.NotifyLevel
 
 enum class Connection { CHECKING, CONNECTED, DISCONNECTED }
 
@@ -26,16 +33,29 @@ data class UiState(
     val running: Boolean = false,
     val busy: Boolean = false,          // true medan Start/Stopp skickas
     val message: String? = null,
+    val isError: Boolean = false,
+    val detector: String? = null,
+    val cloudEnabled: Boolean = false,
+    val cloudCallsToday: Int = 0,
 )
 
-class MainViewModel(
-    private val api: PiApi = OkHttpPiApi(BuildConfig.PI_BASE_URL),
-) : ViewModel() {
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val api: PiApi = OkHttpPiApi(BuildConfig.PI_BASE_URL)
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    val live: StateFlow<LiveAnalysis?> = LiveRepository.analysis
+    val events: StateFlow<List<PiEvent>> = LiveRepository.events
+    val liveConnected: StateFlow<Boolean> = LiveRepository.connected
+    val notifyLevel: StateFlow<NotifyLevel> = AppSettings.notifyLevel
+
     private var pollJob: Job? = null
+
+    init {
+        AppSettings.load(app)
+    }
 
     /** Startas när appen syns, stoppas när den hamnar i bakgrunden (sparar batteri). */
     fun startPolling() {
@@ -55,18 +75,26 @@ class MainViewModel(
 
     private suspend fun checkStatus() {
         when (val result = api.status()) {
-            is ApiResult.Ok -> _state.update { s ->
-                val wasDisconnected = s.connection != Connection.CONNECTED
-                s.copy(
-                    connection = Connection.CONNECTED,
-                    // Om Pi:n berättar om den kör, lita på den. Annars behåll appens bild.
-                    running = if (s.busy) s.running else (result.value.running ?: s.running),
-                    message = if (wasDisconnected && s.message?.startsWith("Ingen kontakt") == true) null else s.message,
-                )
+            is ApiResult.Ok -> {
+                val st = result.value
+                _state.update { s ->
+                    val running = if (s.busy) s.running else (st.running ?: s.running)
+                    // Pi:n stoppade själv (t.ex. kameran drogs ur) – visa varför.
+                    val stoppedByPi = s.running && !running && !s.busy && st.lastError != null
+                    s.copy(
+                        connection = Connection.CONNECTED,
+                        running = running,
+                        detector = st.detector,
+                        cloudEnabled = st.cloudEnabled,
+                        cloudCallsToday = st.cloudCallsToday,
+                        message = if (stoppedByPi) st.lastError else s.message,
+                        isError = if (stoppedByPi) true else s.isError,
+                    )
+                }
+                // Bakgrundstjänsten ska leva exakt så länge analysen kör.
+                if (_state.value.running) LiveMonitorService.start(getApplication())
             }
-            is ApiResult.Error -> _state.update {
-                it.copy(connection = Connection.DISCONNECTED)
-            }
+            is ApiResult.Error -> _state.update { it.copy(connection = Connection.DISCONNECTED) }
         }
     }
 
@@ -74,10 +102,12 @@ class MainViewModel(
 
     fun selectMode(mode: AnalysisMode) = _state.update { it.copy(mode = mode) }
 
+    fun setNotifyLevel(level: NotifyLevel) = AppSettings.setNotifyLevel(getApplication(), level)
+
     fun toggleStartStop() {
         val s = _state.value
         if (s.busy) return
-        _state.update { it.copy(busy = true, message = null) }
+        _state.update { it.copy(busy = true, message = null, isError = false) }
 
         viewModelScope.launch {
             val result = if (s.running) api.stop() else api.start(s.mode, s.camera)
@@ -89,8 +119,12 @@ class MainViewModel(
                         message = if (s.running) "Analysen stoppad"
                         else "Startad: ${s.mode.label} · ${s.camera.label}",
                     )
-                    is ApiResult.Error -> it.copy(busy = false, message = result.message)
+                    is ApiResult.Error -> it.copy(busy = false, message = result.message, isError = true)
                 }
+            }
+            if (result is ApiResult.Ok) {
+                if (s.running) LiveMonitorService.stop(getApplication())
+                else LiveMonitorService.start(getApplication())
             }
             checkStatus()
         }

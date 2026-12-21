@@ -17,8 +17,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import se.analysapp.live.LiveAnalysis
+import se.analysapp.live.PersonMood
+import se.analysapp.live.PiEvent
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.settings.NotifyLevel
+import java.util.Locale
 
 private val Green = Color(0xFF2ECC71)
 private val Red = Color(0xFFE74C3C)
@@ -30,9 +35,15 @@ private val Muted = Color(0xFF9AA3AF)
 @Composable
 fun MainScreen(
     state: UiState,
+    live: LiveAnalysis?,
+    events: List<PiEvent>,
+    notifyLevel: NotifyLevel,
     onCamera: (CameraSource) -> Unit,
     onMode: (AnalysisMode) -> Unit,
     onStartStop: () -> Unit,
+    onNotifyLevel: (NotifyLevel) -> Unit,
+    onOpenLogs: () -> Unit,
+    onOpenPreview: () -> Unit,
 ) {
     // Val kan inte ändras medan analysen kör – stoppa först.
     val locked = state.running || state.busy
@@ -46,7 +57,34 @@ fun MainScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        StatusBar(state.connection, state.running)
+        StatusBar(state)
+
+        // Live-panelen först när analysen kör – det är då den är intressant.
+        if (state.running && live != null) {
+            LivePanel(live)
+        }
+
+        StartStopButton(
+            running = state.running,
+            busy = state.busy,
+            enabled = state.connection == Connection.CONNECTED && !state.busy,
+            onClick = onStartStop,
+        )
+
+        state.message?.let {
+            Text(
+                it,
+                color = if (state.isError) Red else Muted,
+                fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (events.isNotEmpty()) {
+            Section("Händelser") {
+                events.take(6).forEach { EventRow(it) }
+            }
+        }
 
         Section("Kamerakälla") {
             CameraSource.entries.forEach { cam ->
@@ -71,22 +109,39 @@ fun MainScreen(
             }
         }
 
-        StartStopButton(
-            running = state.running,
-            busy = state.busy,
-            enabled = state.connection == Connection.CONNECTED && !state.busy,
-            onClick = onStartStop,
-        )
+        Section("Aviseringar") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NotifyLevel.entries.forEach { level ->
+                    FilterChip(
+                        selected = level == notifyLevel,
+                        onClick = { onNotifyLevel(level) },
+                        label = { Text(level.label) },
+                    )
+                }
+            }
+            Text(notifyLevel.description, color = Muted, fontSize = 13.sp)
+        }
 
-        state.message?.let {
-            Text(it, color = Muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth())
+        Section("Loggar och bild") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenLogs, enabled = state.connection == Connection.CONNECTED) {
+                    Text("Öppna loggar")
+                }
+                OutlinedButton(
+                    onClick = onOpenPreview,
+                    enabled = state.connection == Connection.CONNECTED && state.running,
+                ) { Text("Senaste bild") }
+            }
+            Text("Öppnas i webbläsaren. Där finns sessions.csv som går att öppna i Excel.", color = Muted, fontSize = 13.sp)
         }
     }
 }
 
+// ------------------------------------------------------------------ status
+
 @Composable
-private fun StatusBar(connection: Connection, running: Boolean) {
-    val (color, text) = when (connection) {
+private fun StatusBar(state: UiState) {
+    val (color, text) = when (state.connection) {
         Connection.CONNECTED -> Green to "Ansluten till Pi"
         Connection.DISCONNECTED -> Red to "Ej ansluten via USB"
         Connection.CHECKING -> Amber to "Söker Pi…"
@@ -99,25 +154,141 @@ private fun StatusBar(connection: Connection, running: Boolean) {
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
+        Box(Modifier.size(22.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(text, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (connection == Connection.CONNECTED) {
+            if (state.connection == Connection.CONNECTED) {
                 Text(
-                    if (running) "Analys pågår" else "Redo",
-                    color = if (running) Green else Muted,
+                    if (state.running) "Analys pågår" else "Redo",
+                    color = if (state.running) Green else Muted,
                     fontSize = 14.sp,
                 )
+                val details = buildList {
+                    state.detector?.let { add(if (it.startsWith("hailo")) "Hailo-8" else "CPU ($it)") }
+                    add(if (state.cloudEnabled) "moln-AI på (${state.cloudCallsToday} idag)" else "moln-AI av")
+                }
+                Text(details.joinToString(" · "), color = Muted, fontSize = 12.sp)
             }
         }
     }
 }
+
+// --------------------------------------------------------------- live-panel
+
+@Composable
+private fun LivePanel(a: LiveAnalysis) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Card)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (a.kind == "thermal") {
+            Text("Värmebild", color = Muted, fontSize = 13.sp)
+            Text(
+                "Värmenivå ${fmt(a.heatLevel ?: 0.0)}",
+                color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+            )
+            Text("${a.peopleCount} värmekällor · ${a.heatTrend ?: "stabil"}", color = Muted, fontSize = 14.sp)
+            return@Column
+        }
+
+        val g = a.group
+        if (g == null) {
+            Text(
+                if (a.peopleCount == 0) "Inga ansikten i bild" else "${a.peopleCount} i bild – läser av…",
+                color = Muted, fontSize = 16.sp,
+            )
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                g.dominant.replaceFirstChar { it.titlecase() },
+                color = valenceColor(g.valence), fontSize = 34.sp, fontWeight = FontWeight.Black,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "${pct(g.confidence)}${if (g.uncertain) " · osäker" else ""}",
+                color = Muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        ValenceBar(g.valence)
+        Text(
+            "Stämning ${signed(g.valence)} · ${trendArrow(g.trend)} ${g.trend} · ${a.peopleCount} pers.",
+            color = Color.White, fontSize = 14.sp,
+        )
+        if (a.persons.isNotEmpty()) {
+            HorizontalDivider(color = Color(0xFF2A2F37))
+            a.persons.forEach { PersonRow(it) }
+        }
+    }
+}
+
+@Composable
+private fun ValenceBar(valence: Double) {
+    // Mitten = neutral, åt höger = positiv, åt vänster = negativ.
+    val v = valence.coerceIn(-1.0, 1.0).toFloat()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color(0xFF2A2F37))
+    ) {
+        Row(Modifier.fillMaxSize()) {
+            val left = if (v < 0) 0.5f + v / 2 else 0.5f
+            val width = kotlin.math.abs(v) / 2
+            if (left > 0f) Spacer(Modifier.weight(left))
+            if (width > 0.001f) Box(Modifier.weight(width).fillMaxHeight().background(valenceColor(valence)))
+            val right = 1f - left - width
+            if (right > 0.001f) Spacer(Modifier.weight(right))
+        }
+        Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Muted))
+    }
+}
+
+@Composable
+private fun PersonRow(p: PersonMood) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(valenceColor(p.valence ?: 0.0)))
+        Spacer(Modifier.width(10.dp))
+        Text(p.label, color = Color.White, fontSize = 15.sp, modifier = Modifier.width(90.dp))
+        Text(
+            buildString {
+                append(p.dominant ?: "läser av…")
+                p.confidence?.let { append(" ${pct(it)}") }
+                if (p.uncertain) append(" ?")
+            },
+            color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f),
+        )
+        p.cloudEmotion?.let {
+            Text("☁ $it", color = Accent, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun EventRow(e: PiEvent) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Card)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(e.clock, color = Muted, fontSize = 12.sp, modifier = Modifier.width(62.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.title, color = if (e.isWarning) Red else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            if (e.text.isNotBlank()) Text(e.text, color = Muted, fontSize = 12.sp)
+        }
+    }
+}
+
+// ------------------------------------------------------------- kontroller
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -217,4 +388,17 @@ private fun StartStopButton(
             )
         }
     }
+}
+
+// ------------------------------------------------------------------ format
+
+private val SV = Locale("sv", "SE")
+private fun fmt(d: Double) = String.format(SV, "%.2f", d)
+private fun signed(d: Double) = (if (d >= 0) "+" else "") + fmt(d)
+private fun pct(d: Double) = String.format(SV, "%.0f %%", d * 100)
+private fun trendArrow(t: String) = when (t) { "stigande" -> "↗"; "sjunkande" -> "↘"; else -> "→" }
+private fun valenceColor(v: Double) = when {
+    v > 0.2 -> Green
+    v < -0.2 -> Red
+    else -> Amber
 }

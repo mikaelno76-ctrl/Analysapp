@@ -1,0 +1,181 @@
+"""
+Loggar på Pi:n (mappen logs/):
+
+  logs/2026-12-21/session_143012_dialog_usb_cam.jsonl   en rad per sekund + alla händelser
+  logs/2026-12-21/session_143012_dialog_usb_cam.summary.json   sammanfattning när sessionen slutar
+  logs/sessions.csv   en rad per session – öppnas direkt i Excel/Google Kalkylark (svenskt format)
+
+Telefonens webbläsare når allt på http://127.0.0.1:8000/logs
+"""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import shutil
+import threading
+import time
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .config import Config
+
+log = logging.getLogger("pi_bridge")
+
+CSV_HEADER = ["datum", "start", "slut", "minuter", "läge", "kamera", "snitt_personer", "max_personer",
+              "snitt_valens", "vanligaste_känslor", "händelser", "varningar", "molnanrop", "loggfil"]
+
+
+def _sv(x: float, d: int = 2) -> str:
+    return f"{x:.{d}f}".replace(".", ",")      # svensk decimal för Excel
+
+
+class SessionRecorder:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.root = Path(cfg.logs_dir)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._fh = None
+        self.path: Path | None = None
+        self._cleanup()
+
+    # ------------------------------------------------------------- session
+
+    def start(self, mode: str, camera: str, device: str) -> None:
+        self.stop("ny session")
+        now = datetime.now()
+        day = self.root / now.strftime("%Y-%m-%d")
+        day.mkdir(parents=True, exist_ok=True)
+        self.path = day / f"session_{now:%H%M%S}_{mode}_{camera}.jsonl"
+        with self._lock:
+            self._fh = self.path.open("a", encoding="utf-8")
+            self._started = now
+            self._mode, self._camera = mode, camera
+            self._last_write = 0.0
+            self._n = 0
+            self._people_sum = 0
+            self._people_max = 0
+            self._val_sum = 0.0
+            self._val_n = 0
+            self._dominant = Counter()
+            self._events = 0
+            self._warnings = 0
+            self._cloud = 0
+            self._write({"type": "start", "time": now.isoformat(timespec="seconds"),
+                         "mode": mode, "camera": camera, "device": device})
+        log.info("Loggar till %s", self.path)
+
+    def record(self, result: dict) -> None:
+        if not self._fh:
+            return
+        now = time.monotonic()
+        if now - self._last_write < self.cfg.log_every_s:
+            return
+        self._last_write = now
+        n = int(result.get("people_count", 0))
+        row = {"t": time.strftime("%H:%M:%S"), "n": n}
+        g = result.get("group")
+        if g:
+            row.update(v=g["valence"], a=g["arousal"], d=g["dominant"], c=g["confidence"])
+        if result.get("persons"):
+            row["p"] = [[p["id"], p.get("dominant"), p.get("confidence"), p.get("valence")]
+                        for p in result["persons"]]
+        if result.get("thermal"):
+            row["heat"] = result["thermal"]["heat_level"]
+        with self._lock:
+            if not self._fh:
+                return
+            self._write(row)
+            self._n += 1
+            self._people_sum += n
+            self._people_max = max(self._people_max, n)
+            if g:
+                self._val_sum += g["valence"]
+                self._val_n += 1
+                self._dominant[g["dominant"]] += 1
+
+    def event(self, ev: dict) -> None:
+        with self._lock:
+            if not self._fh:
+                return
+            self._write({k: v for k, v in ev.items() if k != "type"} | {"type": "event"})
+            self._events += 1
+            self._warnings += ev.get("level") == "varning"
+            self._cloud += ev.get("kind") == "cloud"
+
+    def stop(self, reason: str = "stopp") -> dict | None:
+        with self._lock:
+            if not self._fh:
+                return None
+            end = datetime.now()
+            minutes = (end - self._started).total_seconds() / 60
+            top = [f"{k} {v / max(1, sum(self._dominant.values())):.0%}" for k, v in self._dominant.most_common(3)]
+            summary = {
+                "start": self._started.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
+                "minutes": round(minutes, 1), "mode": self._mode, "camera": self._camera, "reason": reason,
+                "avg_people": round(self._people_sum / max(1, self._n), 2), "max_people": self._people_max,
+                "avg_valence": round(self._val_sum / self._val_n, 3) if self._val_n else None,
+                "top_emotions": top, "events": self._events, "warnings": self._warnings,
+                "cloud_answers": self._cloud,
+            }
+            self._write({"type": "stop", **summary})
+            self._fh.close()
+            self._fh = None
+            self.path.with_suffix(".summary.json").write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+            self._append_csv(summary)
+            return summary
+
+    # ------------------------------------------------------------- listning
+
+    def sessions(self) -> list[dict]:
+        out = []
+        for f in sorted(self.root.glob("*/session_*.jsonl"), reverse=True):
+            item = {"file": str(f.relative_to(self.root)), "size_kb": round(f.stat().st_size / 1024, 1)}
+            s = f.with_suffix(".summary.json")
+            if s.exists():
+                try:
+                    item["summary"] = json.loads(s.read_text(encoding="utf-8"))
+                    item["summary_file"] = str(s.relative_to(self.root))
+                except json.JSONDecodeError:
+                    pass
+            else:
+                item["active"] = f == self.path and self._fh is not None
+            out.append(item)
+        return out
+
+    def safe_path(self, rel: str) -> Path | None:
+        p = (self.root / rel).resolve()
+        return p if p.is_file() and p.is_relative_to(self.root.resolve()) else None
+
+    # --------------------------------------------------------------- intern
+
+    def _write(self, obj: dict) -> None:
+        self._fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        self._fh.flush()
+
+    def _append_csv(self, s: dict) -> None:
+        path = self.root / "sessions.csv"
+        new = not path.exists()
+        start = datetime.fromisoformat(s["start"])
+        with path.open("a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
+            w = csv.writer(f, delimiter=";")
+            if new:
+                w.writerow(CSV_HEADER)
+            w.writerow([start.date(), start.strftime("%H:%M"), s["end"][11:16], _sv(s["minutes"], 1),
+                        s["mode"], s["camera"], _sv(s["avg_people"], 1), s["max_people"],
+                        _sv(s["avg_valence"]) if s["avg_valence"] is not None else "",
+                        ", ".join(s["top_emotions"]), s["events"], s["warnings"], s["cloud_answers"],
+                        str(self.path.relative_to(self.root))])
+
+    def _cleanup(self) -> None:
+        limit = datetime.now() - timedelta(days=self.cfg.logs_keep_days)
+        for d in self.root.iterdir():
+            try:
+                if d.is_dir() and datetime.strptime(d.name, "%Y-%m-%d") < limit:
+                    shutil.rmtree(d)
+                    log.info("Rensade gamla loggar %s", d.name)
+            except ValueError:
+                continue

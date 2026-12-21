@@ -1,0 +1,111 @@
+package se.analysapp.live
+
+import org.json.JSONObject
+
+/** Gruppens stämning just nu. */
+data class GroupMood(
+    val dominant: String,
+    val confidence: Double,
+    val valence: Double,      // -1 (negativ) .. +1 (positiv)
+    val arousal: Double,      // -1 (lugn) .. +1 (laddad)
+    val trend: String,        // stigande / stabil / sjunkande
+    val uncertain: Boolean,
+)
+
+data class PersonMood(
+    val id: Int,
+    val label: String,
+    val dominant: String?,
+    val confidence: Double?,
+    val valence: Double?,
+    val uncertain: Boolean,
+    val cloudEmotion: String?,
+    val cloudProvider: String?,
+)
+
+/** Ett analysresultat från Pi:n ({"type":"analysis"} i WebSocket-strömmen). */
+data class LiveAnalysis(
+    val kind: String,          // faces / thermal
+    val mode: String?,
+    val peopleCount: Int,
+    val group: GroupMood?,
+    val persons: List<PersonMood>,
+    val heatLevel: Double?,
+    val heatTrend: String?,
+    val fps: Double,
+)
+
+/** En händelse ({"type":"event"}) – blir avisering i telefonen. */
+data class PiEvent(
+    val seq: Long,
+    val level: String,         // info / varning
+    val kind: String,
+    val title: String,
+    val text: String,
+    val clock: String,
+    val replay: Boolean,       // gammal händelse som skickas vid anslutning – avisera inte
+) {
+    val isWarning get() = level == "varning"
+}
+
+// ------------------------------------------------------------------ tolkning
+
+private fun JSONObject.str(key: String): String? =
+    if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null
+
+private fun JSONObject.dbl(key: String): Double? =
+    if (has(key) && !isNull(key)) optDouble(key).takeIf { !it.isNaN() } else null
+
+fun parseAnalysis(o: JSONObject): LiveAnalysis {
+    val g = o.optJSONObject("group")
+    val group = g?.let {
+        GroupMood(
+            dominant = it.str("dominant") ?: "?",
+            confidence = it.dbl("confidence") ?: 0.0,
+            valence = it.dbl("valence") ?: 0.0,
+            arousal = it.dbl("arousal") ?: 0.0,
+            trend = it.str("trend") ?: "stabil",
+            uncertain = it.optBoolean("uncertain"),
+        )
+    }
+    val arr = o.optJSONArray("persons")
+    val persons = buildList {
+        if (arr != null) for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            val cloud = p.optJSONObject("cloud")
+            add(
+                PersonMood(
+                    id = p.optInt("id"),
+                    label = p.str("label") ?: "Person ${p.optInt("id")}",
+                    dominant = p.str("dominant"),
+                    confidence = p.dbl("confidence"),
+                    valence = p.dbl("valence"),
+                    uncertain = p.optBoolean("uncertain"),
+                    cloudEmotion = cloud?.str("emotion"),
+                    cloudProvider = cloud?.str("provider"),
+                )
+            )
+        }
+    }
+    val thermal = o.optJSONObject("thermal")
+    return LiveAnalysis(
+        kind = o.str("kind") ?: "faces",
+        mode = o.str("mode"),
+        peopleCount = o.optInt("people_count"),
+        group = group,
+        persons = persons,
+        heatLevel = thermal?.dbl("heat_level"),
+        heatTrend = thermal?.str("trend"),
+        fps = o.dbl("fps") ?: 0.0,
+    )
+}
+
+fun parseEvent(o: JSONObject) = PiEvent(
+    seq = o.optLong("seq"),
+    level = o.str("level") ?: "info",
+    kind = o.str("kind") ?: "",
+    title = o.str("title") ?: "",
+    text = o.str("text") ?: "",
+    clock = o.str("clock") ?: "",
+    replay = o.optBoolean("replay"),
+)

@@ -34,7 +34,13 @@ hämta face_detection_yunet_2023mar.onnx \
 hämta emotion-ferplus-8.onnx \
     https://github.com/onnx/models/raw/main/validated/vision/body_analysis/emotion_ferplus/model/emotion-ferplus-8.onnx
 
-# Hailo-modellen måste passa HailoRT-versionen på Pi:n.
+# Har hailo-rpi5-examples redan laddat ner ansiktsmodellen? Återanvänd den.
+for EX in "$HOME/hailo-rpi5-examples/resources" "$HOME/hailo-apps-infra/resources" /usr/local/hailo/resources/models/hailo8; do
+    if [ ! -s models/scrfd_2.5g.hef ] && [ -s "$EX/scrfd_2.5g.hef" ]; then
+        cp "$EX/scrfd_2.5g.hef" models/ && echo "  scrfd_2.5g.hef kopierad från $EX"
+    fi
+done
+# Annars: hämta en som passar HailoRT-versionen på Pi:n.
 if [ ! -s models/scrfd_2.5g.hef ]; then
     HRT=$(hailortcli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)
     case "$HRT" in
@@ -56,11 +62,13 @@ if [ ! -s models/scrfd_2.5g.hef ]; then
     [ -s models/scrfd_2.5g.hef ] || gul "Fick ingen Hailo-modell att fungera – pi_bridge kör då på CPU"
 fi
 
-grön "4/6 Virtuell kamera för telefonen (v4l2loopback på /dev/video42)"
-echo "options v4l2loopback video_nr=42 card_label=scrcpy exclusive_caps=1" | sudo tee /etc/modprobe.d/v4l2loopback.conf >/dev/null
+grön "4/6 Virtuell kamera för telefonen (v4l2loopback på /dev/video10)"
+echo "options v4l2loopback video_nr=10 card_label=scrcpy exclusive_caps=1" | sudo tee /etc/modprobe.d/v4l2loopback.conf >/dev/null
 echo "v4l2loopback" | sudo tee /etc/modules-load.d/v4l2loopback.conf >/dev/null
-sudo modprobe v4l2loopback video_nr=42 card_label=scrcpy exclusive_caps=1 2>/dev/null \
-    || gul "v4l2loopback laddades inte nu – fungerar efter omstart"
+if [ ! -e /dev/video10 ]; then
+    sudo modprobe v4l2loopback video_nr=10 card_label=scrcpy exclusive_caps=1 2>/dev/null \
+        || gul "v4l2loopback laddades inte nu – fungerar efter omstart"
+fi
 
 grön "5/6 scrcpy (telefonens kamera, kräver version 2.2+)"
 scrcpy_ok() { command -v scrcpy >/dev/null && \
@@ -77,6 +85,20 @@ fi
 scrcpy --version | head -1
 
 grön "6/6 Tjänster som startar automatiskt"
+# Den gamla udev-regeln startar adb som root, vilket krockar med adb-reverse-tjänsten
+# (två adb-servrar slåss om samma port). Vi flyttar undan den – tjänsten gör samma jobb.
+if [ -f /etc/udev/rules.d/99-adb-reverse.rules ]; then
+    sudo mv /etc/udev/rules.d/99-adb-reverse.rules "$DIR/99-adb-reverse.rules.backup"
+    sudo udevadm control --reload-rules
+    echo "  gammal udev-regel flyttad till $DIR/99-adb-reverse.rules.backup"
+    sudo adb kill-server 2>/dev/null || true
+fi
+# Plats för API-nycklar till moln-AI (läses bara av pi-bridge, ingen annan kan läsa den)
+if [ ! -f secrets.env ]; then
+    cp secrets.env.example secrets.env
+    chmod 600 secrets.env
+    echo "  skapade secrets.env – lägg in dina API-nycklar där (nano secrets.env)"
+fi
 for f in systemd/*.service; do
     sed -e "s|@USER@|$USER|g" -e "s|@DIR@|$DIR|g" "$f" | sudo tee "/etc/systemd/system/$(basename "$f")" >/dev/null
 done

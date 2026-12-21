@@ -1,7 +1,7 @@
 """
 Motorn: läser bilder från vald kamera i en egen tråd, hittar ansikten,
-läser känslor, följer personer över tid och lägger senaste resultatet
-där API:t (och WebSocket) kan hämta det.
+läser känslor, följer personer över tid, frågar moln-AI när den är osäker,
+skapar händelser och skriver loggar.
 """
 from __future__ import annotations
 
@@ -14,11 +14,14 @@ import cv2
 import numpy as np
 
 from .cameras import CameraError, CameraSource, create_camera
+from .cloud import CloudAdvisor, CloudRequest
 from .config import Config
 from .detectors import FaceDetector, create_face_detector
 from .emotion import EMOTIONS, VALENCE, create_emotion_classifier, summarize
+from .events import EventBus, EventDetector
 from .modes import MODES, ModeSettings
-from .tracker import Tracker
+from .recorder import SessionRecorder
+from .tracker import Track, Tracker
 
 log = logging.getLogger("pi_bridge")
 
@@ -32,6 +35,11 @@ class Engine:
         self.emotion = create_emotion_classifier(cfg.model_path(cfg.ferplus_onnx))
         log.info("Detektor: %s · Känslomodell: %s", self.detector.name,
                  self.emotion.name if self.emotion else "saknas")
+        self.cloud = CloudAdvisor(cfg)
+        self.events = EventBus()
+        self.recorder = SessionRecorder(cfg)
+        self.events.listeners.append(self.recorder.event)
+        self.alerts = EventDetector(cfg, self.events)
 
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -65,6 +73,10 @@ class Engine:
             self.camera, self.mode = camera, MODES[mode_key]
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
+        self.alerts.reset()
+        self.cloud.reset_session()
+        self.recorder.start(mode_key, camera_key, camera.device)
+        self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
         self._thread.start()
@@ -75,12 +87,17 @@ class Engine:
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=5)
         self._thread = None
+        was_running = False
         with self._lock:
             if self.camera:
                 self.camera.close()
-                log.info("STOPP")
+                was_running = True
             self.camera = None
             self.running = False
+        if was_running:
+            self.events.emit("info", "stopped", "Analys stoppad")
+            self.recorder.stop("stopp")
+            log.info("STOPP")
 
     def shutdown(self) -> None:
         self.stop()
@@ -88,17 +105,21 @@ class Engine:
 
     def status(self) -> dict:
         with self._lock:
+            active = self.running and self.camera is not None
             return {
                 "running": self.running,
-                "mode": self.mode.key if self.mode and self.running else None,
-                "camera": self.camera.key if self.camera and self.running else None,
-                "camera_device": self.camera.device if self.camera and self.running else None,
+                "mode": self.mode.key if self.mode and active else None,
+                "camera": self.camera.key if active else None,
+                "device_path": self.camera.device if active else None,
                 "detector": self.detector.name,
                 "emotion_model": self.emotion is not None,
                 "fps": round(self.fps, 1),
                 "last_error": self.last_error,
-                "running_seconds": round(time.time() - self.started_at) if self.running and self.started_at else 0,
+                "running_seconds": round(time.time() - self.started_at) if active and self.started_at else 0,
                 "seq": self.seq,
+                "event_seq": self.events.last_seq,
+                "cloud": {"enabled": self.cloud.enabled, "providers": self.cloud.providers,
+                          "calls_today": self.cloud.usage["calls_today"]},
             }
 
     # ---------------------------------------------------------------- loopen
@@ -112,6 +133,7 @@ class Engine:
         frame_interval = 1.0 / mode.target_fps
         last_preview = 0.0
         fps_t0, fps_n, errors = time.monotonic(), 0, 0
+        failure: str | None = None
 
         while not self._stop.is_set():
             t_start = time.monotonic()
@@ -126,15 +148,13 @@ class Engine:
                 errors = 0
             except CameraError as e:
                 log.error("%s", e)
-                with self._lock:
-                    self.last_error = str(e)
+                failure = str(e)
                 break
             except Exception as e:  # noqa: BLE001
                 log.exception("Fel i analysen")
                 errors += 1
                 if errors > 20:
-                    with self._lock:
-                        self.last_error = f"Analysen kraschade: {e}"
+                    failure = f"Analysen kraschade: {e}"
                     break
                 continue
 
@@ -143,7 +163,7 @@ class Engine:
             if now - fps_t0 >= 2.0:
                 self.fps, fps_t0, fps_n = fps_n / (now - fps_t0), now, 0
 
-            result.update(mode=mode.key, camera=camera.key, detector=self.detector.name,
+            result.update(type="analysis", mode=mode.key, camera=camera.key, detector=self.detector.name,
                           fps=round(self.fps, 1), time=round(time.time(), 2))
             preview = None
             if now - last_preview > 0.2:
@@ -156,22 +176,27 @@ class Engine:
                 self.latest = result
                 if preview:
                     self.preview_jpeg = preview
+            self.recorder.record(result)
 
             sleep = frame_interval - (time.monotonic() - t_start)
             if sleep > 0:
                 self._stop.wait(sleep)
 
         # Loopen slutade av sig själv (fel) – städa så att appen ser "stoppad".
-        if not self._stop.is_set():
+        if failure and not self._stop.is_set():
             with self._lock:
+                self.last_error = failure
                 if self.camera:
                     self.camera.close()
                 self.camera, self.running = None, False
+            self.events.emit("varning", "error", "Analysen avbröts", failure)
+            self.recorder.stop("fel: " + failure)
 
     # ------------------------------------------------------- ansikten/känslor
 
     def _analyze_faces(self, frame, mode: ModeSettings, tracker: Tracker, history: deque):
         h, w = frame.shape[:2]
+        now = time.monotonic()
         faces = [f for f in self.detector.detect(frame) if f.size >= mode.min_face_px]
         faces.sort(key=lambda f: f.size, reverse=True)
         faces = faces[: mode.max_faces]
@@ -186,21 +211,25 @@ class Engine:
                         t.update_probs(probs, mode.smoothing if t.probs is not None else 1.0)
                         t.frames_since_emotion = 0
 
+        self._apply_cloud(tracker.tracks)
+        self._ask_cloud(frame, visible, now)
+
         persons, all_probs = [], []
         for t in sorted(visible, key=lambda t: t.face.box[0]):     # vänster till höger
             x1, y1, x2, y2 = t.face.box
             p = {"id": t.id, "label": f"Person {t.id}",
                  "box": [round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)],
                  "face_score": round(t.face.score, 3)}
-            if t.probs is not None:
-                p.update(summarize(t.probs))
-                # Osäker = låg säkerhet eller för få bildrutor. Krok för moln-AI senare.
-                p["uncertain"] = bool(p["confidence"] < self.cfg.uncertain_below or t.hits < 5)
-                all_probs.append(t.probs)
+            ep = t.effective_probs()
+            if ep is not None:
+                p.update(summarize(ep))
+                p["uncertain"] = self._is_uncertain(t)
+                all_probs.append(ep)
+            if t.cloud and time.time() - t.cloud["time"] < 120:
+                p["cloud"] = t.cloud
             persons.append(p)
 
         group = None
-        now = time.monotonic()
         if all_probs:
             g = np.mean(all_probs, axis=0)
             group = summarize(g)
@@ -208,6 +237,7 @@ class Engine:
             group["trend"] = _trend(history, now)
             group["uncertain"] = bool(group["confidence"] < self.cfg.uncertain_below)
 
+        self.alerts.on_faces(now, visible, group, len(visible))
         result = {
             "kind": "faces",
             "people_count": len(visible),
@@ -216,17 +246,59 @@ class Engine:
         }
         return result, self._draw_faces(frame, visible, group)
 
+    def _is_uncertain(self, t: Track) -> bool:
+        ep = t.effective_probs()
+        return bool(ep is None or float(ep.max()) < self.cfg.uncertain_below or t.hits < 5)
+
+    def _ask_cloud(self, frame, visible: list[Track], now: float) -> None:
+        if not self.cloud.enabled:
+            return
+        candidates = []
+        for t in visible:
+            ep = t.effective_probs()
+            if ep is None or t.hits < 5 or t.face.size < 40:
+                t.uncertain_since = None
+                continue
+            if float(ep.max()) < self.cfg.uncertain_below:
+                if t.uncertain_since is None:
+                    t.uncertain_since = now
+                elif now - t.uncertain_since >= self.cfg.cloud_uncertain_seconds:
+                    candidates.append(CloudRequest(t.id, t.face, t.probs.copy()))
+            else:
+                t.uncertain_since = None
+        if self.cloud.maybe_ask(frame, candidates):
+            log.info("Frågar moln-AI om %d osäkra ansikten", min(len(candidates), self.cfg.cloud_max_faces_per_call))
+
+    def _apply_cloud(self, tracks: list[Track]) -> None:
+        by_id = {t.id: t for t in tracks}
+        for v in self.cloud.take_results():
+            t = by_id.get(v.track_id)
+            if not t or t.probs is None:
+                continue
+            # Blanda in molnets svar: säkrare svar väger tyngre.
+            cloud_vec = np.full(len(EMOTIONS), (1 - v.confidence) / len(EMOTIONS), np.float32)
+            cloud_vec[v.emotion_index] += v.confidence
+            t.cloud_vec, t.cloud_at = cloud_vec, time.monotonic()
+            t.uncertain_since = None
+            t.cloud = {"emotion": v.emotion, "confidence": round(v.confidence, 2),
+                       "provider": v.provider, "time": round(time.time(), 1)}
+            self.events.emit("info", "cloud", f"Moln-AI: Person {t.id} {v.emotion}",
+                             f"{v.provider}, {v.confidence:.0%} säkerhet", person=t.id, emotion=v.emotion)
+
     def _draw_faces(self, frame, visible, group):
         img = frame.copy()
         for t in visible:
             x1, y1, x2, y2 = t.face.box
             color = (180, 180, 180)
             text = f"P{t.id}"
-            if t.probs is not None:
-                v = float(t.probs @ VALENCE)
+            ep = t.effective_probs()
+            if ep is not None:
+                v = float(ep @ VALENCE)
                 color = (60, 200, 60) if v > 0.2 else (60, 60, 220) if v < -0.2 else (0, 200, 230)
-                top = int(np.argmax(t.probs))
-                text += f" {EMOTIONS[top]} {t.probs[top]:.0%}".translate(_ASCII)
+                top = int(np.argmax(ep))
+                text += f" {EMOTIONS[top]} {ep[top]:.0%}".translate(_ASCII)
+                if t.cloud:
+                    text += " *"
             cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
             cv2.putText(img, text, (x1, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
         if group:
@@ -262,6 +334,7 @@ class Engine:
         heat = round(float(np.mean([s["relative_heat"] for s in spots])) if spots else mean / 255, 3)
         now = time.monotonic()
         history.append((now, heat))
+        self.alerts.on_thermal(now, heat, len(spots))
         result = {"kind": "thermal", "people_count": len(spots),
                   "thermal": {"heat_level": heat, "trend": _trend(history, now), "spots": spots},
                   "group": None, "persons": []}
@@ -283,4 +356,3 @@ def _trend(history: deque, now: float, window: float = 60.0) -> str:
         return "stabil"
     diff = np.mean(recent) - np.mean(older)
     return "stigande" if diff > 0.08 else "sjunkande" if diff < -0.08 else "stabil"
-

@@ -165,7 +165,10 @@ class ThermalCamera(V4L2Camera):
     def candidates(self) -> list[str]:
         if self.cfg.thermal_cam_device != "auto":
             return [self.cfg.thermal_cam_device]
-        return [p for p, n in list_video_devices() if any(w in n.lower() for w in _THERMAL_WORDS)]
+        found = [p for p, n in list_video_devices() if any(w in n.lower() for w in _THERMAL_WORDS)]
+        if not found and Path("/dev/video2").exists():
+            found = ["/dev/video2"]          # Mikaels standardplats för värmekameran
+        return found
 
     def not_found_message(self) -> str:
         return ("Hittade ingen värmekamera automatiskt. Ange den i config.json, "

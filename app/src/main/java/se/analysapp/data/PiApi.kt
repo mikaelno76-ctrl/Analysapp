@@ -8,6 +8,10 @@ data class PiStatus(
     val running: Boolean? = null,
     val mode: String? = null,
     val camera: String? = null,
+    val detector: String? = null,
+    val lastError: String? = null,
+    val cloudEnabled: Boolean = false,
+    val cloudCallsToday: Int = 0,
     val raw: String = "",
 )
 

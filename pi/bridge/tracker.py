@@ -4,7 +4,8 @@ person och känslokurvan kan jämnas ut över tid i stället för att fladdra.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -19,7 +20,22 @@ class Track:
     hits: int = 1
     missed: int = 0
     frames_since_emotion: int = 10**6
-    history: list = field(default_factory=list)   # (tid, valens) senaste minuten
+    uncertain_since: float | None = None           # när personen blev osäker (för moln-AI)
+    cloud: dict | None = None                       # senaste svaret från moln-AI
+    cloud_vec: np.ndarray | None = None             # molnets svar som sannolikheter
+    cloud_at: float = 0.0                           # när svaret kom (time.monotonic)
+
+    def effective_probs(self, hold_s: float = 90.0) -> np.ndarray | None:
+        """Lokala känslor, med molnets svar inblandat medan det är färskt (klingar av)."""
+        if self.probs is None:
+            return None
+        if self.cloud_vec is None:
+            return self.probs
+
+        weight = 0.7 * max(0.0, 1.0 - (time.monotonic() - self.cloud_at) / hold_s)
+        if weight <= 0:
+            return self.probs
+        return (1 - weight) * self.probs + weight * self.cloud_vec
 
     def update_probs(self, new: np.ndarray, alpha: float) -> None:
         self.probs = new if self.probs is None else (1 - alpha) * self.probs + alpha * new

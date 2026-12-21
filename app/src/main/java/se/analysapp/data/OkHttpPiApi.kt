@@ -25,10 +25,15 @@ class OkHttpPiApi(
         Request.Builder().url("$baseUrl/status").get().build()
     ) { body ->
         val json = runCatching { JSONObject(body) }.getOrNull()
+        val cloud = json?.optJSONObject("cloud")
         PiStatus(
             running = json?.optBooleanOrNull("running"),
-            mode = json?.optString("mode")?.takeIf { it.isNotBlank() },
-            camera = json?.optString("camera")?.takeIf { it.isNotBlank() },
+            mode = json?.str("mode"),
+            camera = json?.str("camera"),
+            detector = json?.str("detector"),
+            lastError = json?.str("last_error"),
+            cloudEnabled = cloud?.optBoolean("enabled") ?: false,
+            cloudCallsToday = cloud?.optInt("calls_today") ?: 0,
             raw = body,
         )
     }
@@ -61,7 +66,9 @@ class OkHttpPiApi(
                     if (response.isSuccessful) {
                         ApiResult.Ok(parse(body))
                     } else {
-                        ApiResult.Error("Pi svarade ${response.code}: ${body.take(200)}")
+                        // FastAPI skickar felet som {"detail": "..."} – visa bara texten.
+                        val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+                        ApiResult.Error(detail?.takeIf { it.isNotBlank() } ?: "Pi svarade ${response.code}")
                     }
                 }
             } catch (e: IOException) {
@@ -70,6 +77,9 @@ class OkHttpPiApi(
                 ApiResult.Error("Oväntat fel: ${e.message}")
             }
         }
+
+    private fun JSONObject.str(key: String): String? =
+        if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null
 
     private fun JSONObject.optBooleanOrNull(key: String): Boolean? =
         if (has(key) && !isNull(key)) optBoolean(key) else null
