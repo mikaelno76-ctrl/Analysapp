@@ -111,7 +111,8 @@ for f in systemd/*.service; do
     sed -e "s|@USER@|$USER|g" -e "s|@DIR@|$DIR|g" "$f" | sudo tee "/etc/systemd/system/$(basename "$f")" >/dev/null
 done
 sudo systemctl daemon-reload
-sudo systemctl enable --now adb-reverse.service pi-bridge.service
-sleep 3
+sudo systemctl enable adb-reverse.service pi-bridge.service
+sudo systemctl restart adb-reverse.service pi-bridge.service   # restart: byt ut ev. gammal version som redan kör
+sleep 8   # Hailo-modellen laddas vid start
 curl -s http://127.0.0.1:8000/status && echo
 grön "Klart! Loggar: journalctl -u pi-bridge -f"
