@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Analysapp" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF111418</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
