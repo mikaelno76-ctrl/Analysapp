@@ -1,0 +1,136 @@
+"""
+Gör en sessionslogg begriplig: en kort rapport på vanlig svenska.
+
+1. sammandrag() räknar ihop loggen på Pi:n (gratis, lämnar aldrig Pi:n).
+2. Finns en moln-nyckel får den billigaste modellen skriva om sammandraget till
+   löpande text. Bara siffror och känsloord skickas – inga bilder, inget ljud,
+   inga ord från samtalet. Utan nyckel sparas sammandraget som det är.
+
+Rapporten sparas bredvid loggen som session_....rapport.txt
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections import Counter, defaultdict
+from pathlib import Path
+
+log = logging.getLogger("pi_bridge")
+
+PROMPT = """Du får ett sammandrag av en automatisk känsloanalys av ett möte eller samtal.
+Skriv en kort rapport på enkel, naturlig svenska (högst 200 ord) för en lekman:
+hur stämningen var, när den ändrades, vad som märktes hos varje person och eventuella varningar.
+Använd bara uppgifterna nedan och hitta inte på orsaker eller händelser.
+Skriv "verkade", inte "var": det är tolkningar av miner och tonläge. Uttala dig inte om
+attraktion, romantik, hälsa eller personlighet. Ingen rubrikformatering.
+
+Sammandrag:
+"""
+
+
+def _mood(v: float) -> str:
+    return ("tydligt positiv" if v > 0.4 else "ganska positiv" if v > 0.15 else
+            "neutral" if v > -0.15 else "lite negativ" if v > -0.4 else "tydligt negativ")
+
+
+def summarize_log(path: Path) -> str | None:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    ticks = [r for r in rows if "n" in r and "t" in r]
+    speech = [r for r in rows if r.get("type") == "speech"]
+    events = [r for r in rows if r.get("type") == "event" and r.get("kind") not in ("started", "stopped", "enrolled")]
+    if not ticks and not speech:
+        return None
+    start = next((r for r in rows if r.get("type") == "start"), {})
+    stop = next((r for r in rows if r.get("type") == "stop"), {})
+    out = [f"Start: {start.get('time', '?').replace('T', ' ')}. Läge: {start.get('mode', '?')}. "
+           f"Längd: {stop.get('minutes', '?')} minuter."]
+    if ticks:
+        out.append(f"Antal personer i bild: som mest {max(r['n'] for r in ticks)}.")
+
+    with_v = [r for r in ticks if "v" in r]
+    if with_v:
+        mean = sum(r["v"] for r in with_v) / len(with_v)
+        out.append(f"Stämningen totalt: {_mood(mean)} ({mean:+.2f} på skalan -1 till +1).")
+        parts = min(6, max(1, len(with_v) // 30))
+        size = len(with_v) // parts
+        for i in range(parts):
+            chunk = with_v[i * size:] if i == parts - 1 else with_v[i * size:(i + 1) * size]
+            v = sum(r["v"] for r in chunk) / len(chunk)
+            common = Counter(r["d"] for r in chunk).most_common(2)
+            out.append(f"  {chunk[0]['t'][:5]}–{chunk[-1]['t'][:5]}: {_mood(v)}, mest "
+                       + " och ".join(k for k, _ in common))
+
+    feelings: dict[int, Counter] = defaultdict(Counter)
+    nuances: dict[int, Counter] = defaultdict(Counter)
+    for r in ticks:
+        for p in r.get("p", []):
+            if p[1]:
+                feelings[p[0]][p[1]] += 1
+        for pid, names in r.get("x", []):
+            nuances[pid].update(names)
+    for pid, c in sorted(feelings.items()):
+        total = sum(c.values())
+        if total < 5:
+            continue
+        who = "Du" if pid == 0 else f"Person {pid}"
+        line = f"{who}: " + ", ".join(f"{k} {v / total:.0%}" for k, v in c.most_common(3))
+        if nuances[pid]:
+            line += ". Nyanser som märktes: " + ", ".join(
+                f"{k} ({v / total:.0%} av tiden)" for k, v in nuances[pid].most_common(4))
+        out.append(line)
+
+    if speech:
+        tones = Counter(r.get("tone") for r in speech if r.get("tone"))
+        out.append(f"Tal: {len(speech)} yttranden. Tonläge: " +
+                   ", ".join(f"{k} {v}" for k, v in tones.most_common(4)) + ".")
+    if stop.get("talk_share") is not None:
+        out.append(f"Din andel av taltiden: {stop['talk_share']:.0%}.")
+    for pid, rel in (stop.get("relations") or {}).items():
+        bits = [f"{label} {rel[k]:+.2f}" for k, label in
+                (("reaction", "reaktion när du pratat"), ("mirroring", "spegling av ditt humör"))
+                if isinstance(rel.get(k), (int, float))]
+        if bits:
+            out.append(f"Person {pid} mot dig: " + ", ".join(bits) + " (-1 till +1).")
+    if events:
+        out.append("Händelser:")
+        out += [f"  {e.get('clock', '')[:5]} {e.get('title', '')}" for e in events[:25]]
+    return "\n".join(out)
+
+
+class ReportWriter:
+    def __init__(self, cfg, cloud):
+        self.cfg, self.cloud = cfg, cloud
+        self._lock = threading.Lock()
+
+    def write(self, log_path: Path) -> Path | None:
+        """Skapar (eller skriver om) rapporten. Kan ta några sekunder vid molnanrop."""
+        with self._lock:
+            digest = summarize_log(log_path)
+            if digest is None:
+                return None
+            text = None
+            if self.cfg.report_cloud:
+                text = self.cloud.write_text(PROMPT + digest[:6000], max_tokens=600)
+            body = (text.strip() + "\n\n----- Underlag -----\n" + digest) if text else digest
+            out = log_path.with_suffix(".rapport.txt")
+            out.write_text(body + "\n", encoding="utf-8-sig")
+            log.info("Rapport sparad: %s (%s)", out.name, "moln" if text else "lokal")
+            return out
+
+    def write_later(self, log_path: Path | None) -> None:
+        if not log_path:
+            return
+
+        def run():
+            try:
+                self.write(log_path)
+            except Exception:  # noqa: BLE001
+                log.exception("Kunde inte skriva rapporten")
+
+        threading.Thread(target=run, name="rapport", daemon=False).start()

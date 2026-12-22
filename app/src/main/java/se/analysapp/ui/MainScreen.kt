@@ -375,6 +375,10 @@ private fun PersonRow(p: PersonMood) {
             Text("☁ $it", color = Accent, fontSize = 13.sp)
         }
     }
+    if (p.nuances.isNotEmpty()) Text(
+        "verkar: " + p.nuances.joinToString(", "), color = Muted, fontSize = 13.sp,
+        modifier = Modifier.padding(start = 20.dp),
+    )
     p.relation?.let { r ->
         val parts = buildList {
             r.reaction?.let { add("reagerar ${signed(it)}") }

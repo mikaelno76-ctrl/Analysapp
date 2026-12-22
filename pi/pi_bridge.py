@@ -11,6 +11,7 @@ pi_bridge – API:t som Analysapp pratar med (http://127.0.0.1:8000 via adb reve
   GET  /preview.jpg       senaste bilden med rutor och etiketter
   GET  /logs              loggsida – öppna i telefonens webbläsare
   GET  /logs/file/<väg>   ladda ner en loggfil
+  GET  /logs/report/<väg> rapport på svenska för en session
   GET  /cloud             moln-AI: leverantörer och dagens förbrukning
   GET  /cameras           vilka videoenheter Pi:n ser (felsökning)
   WS   /audio             appen skickar mikrofonljud hit (PCM 16 kHz, mono, 16-bit)
@@ -171,14 +172,17 @@ def logs_page(format: str = "html"):
         when = s["file"].split("/")[0] + " " + s["file"].split("_")[1][:4]
         when = when[:-2] + ":" + when[-2:]
         val = sm.get("avg_valence")
+        report = ""
+        if not s.get("active"):
+            report = f"<a href='/logs/report/{html.escape(s['file'])}'><b>rapport</b></a> · "
         rows.append(
             "<tr><td>{w}</td><td>{m}</td><td>{min}</td><td>{p}</td><td>{v}</td><td>{e}</td><td>{warn}</td>"
-            "<td><a href='/logs/file/{f}'>logg</a>{sumlink}</td></tr>".format(
+            "<td>{rep}<a href='/logs/file/{f}'>logg</a>{sumlink}</td></tr>".format(
                 w=html.escape(when), m=html.escape(sm.get("mode", "pågår" if s.get("active") else "?")),
                 min=sm.get("minutes", ""), p=sm.get("avg_people", ""),
                 v=f"{val:+.2f}" if isinstance(val, (int, float)) else "",
                 e=html.escape(", ".join(sm.get("top_emotions", []))), warn=sm.get("warnings", ""),
-                f=html.escape(s["file"]),
+                f=html.escape(s["file"]), rep=report,
                 sumlink=f" · <a href='/logs/file/{html.escape(s['summary_file'])}'>summering</a>"
                 if s.get("summary_file") else ""))
     csv_link = "<a href='/logs/file/sessions.csv'>sessions.csv (Excel)</a>" \
@@ -203,6 +207,22 @@ def log_file(rel: str):
         raise HTTPException(404, "Filen finns inte")
     media = {".csv": "text/csv", ".json": "application/json", ".jsonl": "text/plain"}.get(path.suffix, "text/plain")
     return FileResponse(path, media_type=f"{media}; charset=utf-8", filename=path.name)
+
+
+@app.get("/logs/report/{rel:path}")
+def log_report(rel: str):
+    """Visar rapporten; skapar den först om den saknas (gäller även gamla sessioner)."""
+    path = engine.recorder.safe_path(rel)
+    if not path or path.suffix != ".jsonl":
+        raise HTTPException(404, "Filen finns inte")
+    if engine.running and path == engine.recorder.path:
+        raise HTTPException(409, "Sessionen pågår – stoppa först")
+    out = path.with_suffix(".rapport.txt")
+    if not out.exists():
+        out = engine.reports.write(path)
+    if not out:
+        return Response("Sessionen innehåller inget att rapportera.", media_type="text/plain; charset=utf-8")
+    return Response(out.read_text(encoding="utf-8-sig"), media_type="text/plain; charset=utf-8")
 
 
 # --------------------------------------------------------------- websocket

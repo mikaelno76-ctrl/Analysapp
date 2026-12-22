@@ -16,5 +16,6 @@
   "alert_strong_emotion": 0.6,
   "alert_strong_seconds": 3.0,
   "alert_mood_shift": 0.3,
-  "logs_keep_days": 30
+  "logs_keep_days": 30,
+  "report_cloud": true
 }

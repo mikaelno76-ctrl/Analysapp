@@ -20,8 +20,10 @@ from .detectors import FaceDetector, create_face_detector
 from .emotion import EMOTIONS, VALENCE, create_emotion_classifier, summarize
 from .events import EventBus, EventDetector
 from .modes import MODES, ModeSettings
+from .nuance import interpret
 from .persona import Persona
 from .recorder import SessionRecorder
+from .report import ReportWriter
 from .tracker import Track, Tracker
 
 log = logging.getLogger("pi_bridge")
@@ -40,6 +42,7 @@ class Engine:
         self.events = EventBus()
         self.recorder = SessionRecorder(cfg)
         self.events.listeners.append(self.recorder.event)
+        self.reports = ReportWriter(cfg, self.cloud)
         self.alerts = EventDetector(cfg, self.events)
         self.persona = Persona(cfg, self.events, self.recorder, self.cloud)
 
@@ -100,6 +103,7 @@ class Engine:
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
             self.recorder.stop("stopp", self.persona.stop_session())
+            self.reports.write_later(self.recorder.path)
             log.info("STOPP")
 
     def shutdown(self) -> None:
@@ -195,6 +199,7 @@ class Engine:
                 self.camera, self.running = None, False
             self.events.emit("varning", "error", "Analysen avbröts", failure)
             self.recorder.stop("fel: " + failure, self.persona.stop_session())
+            self.reports.write_later(self.recorder.path)
 
     # ------------------------------------------------------- ansikten/känslor
 
@@ -230,6 +235,12 @@ class Engine:
             if ep is not None:
                 p.update(summarize(ep))
                 p["uncertain"] = self._is_uncertain(t)
+                if not t.history or now - t.history[-1][0] >= 1.0:
+                    t.history = [h for h in t.history if now - h[0] <= 30] + [(now, p["valence"], p["arousal"])]
+                p["nuances"] = interpret(ep, t.history, now) if t.hits >= 5 else []
+                if t.cloud and t.cloud.get("nuance") and time.time() - t.cloud["time"] < 90:
+                    p["nuances"] = [{"name": t.cloud["nuance"], "strength": t.cloud["confidence"]}] + [
+                        n for n in p["nuances"] if n["name"] != t.cloud["nuance"]][:2]
                 (my_probs if t.is_me else all_probs).append(ep)
             if t.cloud and time.time() - t.cloud["time"] < 120:
                 p["cloud"] = t.cloud
@@ -291,7 +302,7 @@ class Engine:
             t.cloud_vec, t.cloud_at = cloud_vec, time.monotonic()
             t.uncertain_since = None
             t.cloud = {"emotion": v.emotion, "confidence": round(v.confidence, 2),
-                       "provider": v.provider, "time": round(time.time(), 1)}
+                       "nuance": v.nuance, "provider": v.provider, "time": round(time.time(), 1)}
             self.events.emit("info", "cloud", f"Moln-AI: Person {t.id} {v.emotion}",
                              f"{v.provider}, {v.confidence:.0%} säkerhet", person=t.id, emotion=v.emotion)
 

@@ -5,7 +5,7 @@ person och känslokurvan kan jämnas ut över tid i stället för att fladdra.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -27,6 +27,7 @@ class Track:
     identity: int | None = None                     # stabilt personnummer i sessionen
     is_me: bool = False                             # ansiktet matchar din profil
     me_score: float | None = None
+    history: list = field(default_factory=list)      # (tid, valens, aktivering) för nyanser
     emb_at: float = -1e9                            # när ansiktsvektorn senast räknades
 
     def effective_probs(self, hold_s: float = 90.0) -> np.ndarray | None:

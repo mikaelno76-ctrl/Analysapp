@@ -84,6 +84,9 @@ class SessionRecorder:
         if result.get("persons"):
             row["p"] = [[p["id"], p.get("dominant"), p.get("confidence"), p.get("valence")]
                         for p in result["persons"]]
+        nuances = [[p["id"], [x["name"] for x in p["nuances"]]] for p in result.get("persons", []) if p.get("nuances")]
+        if nuances:
+            row["x"] = nuances
         if result.get("thermal"):
             row["heat"] = result["thermal"]["heat_level"]
         with self._lock:

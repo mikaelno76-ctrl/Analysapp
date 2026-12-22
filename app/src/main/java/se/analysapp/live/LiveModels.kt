@@ -23,6 +23,7 @@ data class PersonMood(
     val cloudProvider: String?,
     val isMe: Boolean = false,
     val relation: Relation? = null,
+    val nuances: List<String> = emptyList(),
 )
 
 /** Hur en person förhåller sig till dig. */
@@ -122,6 +123,9 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
                     cloudEmotion = cloud?.str("emotion"),
                     cloudProvider = cloud?.str("provider"),
                     isMe = p.optBoolean("is_me"),
+                    nuances = p.optJSONArray("nuances")?.let { n ->
+                        (0 until n.length()).mapNotNull { n.optJSONObject(it)?.str("name") }
+                    } ?: emptyList(),
                     relation = rel?.let {
                         Relation(it.dbl("reaction"), it.dbl("mirroring"), it.dbl("attitude"), it.str("trend") ?: "stabil")
                     },

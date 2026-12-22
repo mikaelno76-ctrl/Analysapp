@@ -32,6 +32,7 @@ import numpy as np
 from .config import Config
 from .detectors import Face
 from .emotion import EMOTIONS, aligned_face
+from .nuance import CLOUD_NUANCES
 
 log = logging.getLogger("pi_bridge")
 
@@ -54,6 +55,7 @@ class CloudVerdict:
     emotion_index: int
     confidence: float
     provider: str
+    nuance: str | None = None
 
     @property
     def emotion(self) -> str:
@@ -152,11 +154,12 @@ class CloudAdvisor:
             top = np.argsort(r.local_probs)[::-1][:2]
             hints.append(f"{i}: " + "/".join(f"{EN_LABELS[j]} {r.local_probs[j]:.0%}" for j in top))
         return (f"{len(reqs)} numbered face crop(s). For each, choose the facial emotion: "
-                f"{', '.join(EN_LABELS)}. Local model guess: {'; '.join(hints)}. "
-                'Reply ONLY JSON: [{"n":1,"e":"happy","c":0.8}]')
+                f"{', '.join(EN_LABELS)}. Also give the closest nuance x from: {', '.join(CLOUD_NUANCES)}. "
+                f"Local model guess: {'; '.join(hints)}. "
+                'Reply ONLY JSON: [{"n":1,"e":"happy","c":0.8,"x":"amused"}]')
 
     @staticmethod
-    def parse(text: str, n: int) -> list[tuple[int, int, float]]:
+    def parse(text: str, n: int) -> list[tuple[int, int, float, str | None]]:
         """Plockar ut [(nummer, känsloindex, säkerhet)] ur svaret, tål extra text runt JSON."""
         m = re.search(r"\[.*\]", text, re.S)
         if not m:
@@ -174,7 +177,8 @@ class CloudAdvisor:
             except (TypeError, ValueError, AttributeError):
                 continue
             if 1 <= num <= n and label in EN_TO_INDEX:
-                out.append((num, EN_TO_INDEX[label], max(0.0, min(1.0, conf))))
+                out.append((num, EN_TO_INDEX[label], max(0.0, min(1.0, conf)),
+                            CLOUD_NUANCES.get(str(it.get("x", "")).lower().strip())))
         return out
 
     # ------------------------------------------------------------- arbetare
@@ -242,28 +246,49 @@ class CloudAdvisor:
             return
         callback(None)
 
-    def _text_anthropic(self, prompt: str):
+    def write_text(self, prompt: str, max_tokens: int = 600) -> str | None:
+        """Löpande text från billigaste tillgängliga modell. Blockerar – kör i egen tråd."""
+        if not self.enabled:
+            return None
+        self._roll_day()
+        if self.usage["calls_today"] >= self.cfg.cloud_max_calls_per_day:
+            return None
+        for provider in self.providers:
+            t0 = time.monotonic()
+            try:
+                text, tin, tout = getattr(self, f"_text_{provider}")(prompt, max_tokens, False)
+            except Exception as e:  # noqa: BLE001
+                self.usage["last_error"] = f"{provider}: {e}"[:300]
+                log.warning("Moln-AI (rapport) %s misslyckades: %s", provider, e)
+                continue
+            self._count(provider, tin, tout, time.monotonic() - t0)
+            if text.strip():
+                return text
+        return None
+
+    def _text_anthropic(self, prompt: str, max_tokens: int = 40, as_json: bool = True):
         data = self._post(
             "https://api.anthropic.com/v1/messages",
             {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
-            {"model": self.cfg.cloud_models["anthropic"], "max_tokens": 40,
+            {"model": self.cfg.cloud_models["anthropic"], "max_tokens": max_tokens,
              "messages": [{"role": "user", "content": prompt}]})
         u = data.get("usage", {})
         return "".join(b.get("text", "") for b in data.get("content", [])), u.get("input_tokens", 0), u.get("output_tokens", 0)
 
-    def _text_gemini(self, prompt: str):
+    def _text_gemini(self, prompt: str, max_tokens: int = 40, as_json: bool = True):
         model = self.cfg.cloud_models["gemini"]
         data = self._post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             {"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
             {"contents": [{"parts": [{"text": prompt}]}],
-             "generationConfig": {"maxOutputTokens": 300, "responseMimeType": "application/json"}})
+             "generationConfig": {"maxOutputTokens": max(300, max_tokens * 2),
+                                  **({"responseMimeType": "application/json"} if as_json else {})}})
         parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         u = data.get("usageMetadata", {})
         return "".join(p.get("text", "") for p in parts), u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0)
 
-    def _text_openai(self, prompt: str):
-        body = {"model": self.cfg.cloud_models["openai"], "max_completion_tokens": 300,
+    def _text_openai(self, prompt: str, max_tokens: int = 40, as_json: bool = True):
+        body = {"model": self.cfg.cloud_models["openai"], "max_completion_tokens": max(300, max_tokens * 2),
                 "reasoning_effort": "minimal", "messages": [{"role": "user", "content": prompt}]}
         headers = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
         try:
@@ -292,8 +317,8 @@ class CloudAdvisor:
             if not parsed:
                 log.warning("Moln-AI %s gav oläsbart svar: %.120s", provider, text)
                 continue
-            self._results.put([CloudVerdict(reqs[num - 1].track_id, idx, conf, provider)
-                               for num, idx, conf in parsed])
+            self._results.put([CloudVerdict(reqs[num - 1].track_id, idx, conf, provider, nuance)
+                               for num, idx, conf, nuance in parsed])
             return
 
     # ----------------------------------------------------------- leverantörer
@@ -312,7 +337,7 @@ class CloudAdvisor:
         data = self._post(
             "https://api.anthropic.com/v1/messages",
             {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
-            {"model": self.cfg.cloud_models["anthropic"], "max_tokens": 30 + 20 * n,
+            {"model": self.cfg.cloud_models["anthropic"], "max_tokens": 30 + 30 * n,
              "messages": [{"role": "user", "content": [
                  {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
                  {"type": "text", "text": prompt}]}]})

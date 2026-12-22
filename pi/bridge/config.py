@@ -85,6 +85,7 @@ class Config:
     cloud_face_px: int = 112              # storlek per ansikte i bilden som skickas
 
     # --- Loggar och händelser ---
+    report_cloud: bool = True             # låt billiga moln-AI:n skriva rapporten i löpande text
     logs_dir: str = str(BASE_DIR / "logs")
     log_every_s: float = 1.0              # en sammanfattningsrad per sekund i sessionsloggen
     logs_keep_days: int = 30
