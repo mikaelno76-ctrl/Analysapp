@@ -37,6 +37,7 @@ from pydantic import BaseModel
 from bridge.analyzer import Engine
 from bridge.cameras import CAMERAS, CameraError, list_video_devices
 from bridge.config import load_config
+from bridge.diag import DIAG_DIR
 from bridge.modes import MODES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -193,7 +194,7 @@ def logs_page(format: str = "html"):
 a{{color:#6aa8ff}}table{{border-collapse:collapse;width:100%;font-size:14px}}
 td,th{{border-bottom:1px solid #2a2f37;padding:6px 4px;text-align:left}}th{{color:#9aa3af}}</style></head>
 <body><h2>Analysloggar</h2><p>{csv_link} · <a href='/preview.jpg'>senaste bild</a> ·
-<a href='/cloud'>moln-AI</a></p>
+<a href='/cloud'>moln-AI</a> · <a href='/diag'><b>diagnos</b></a></p>
 <table><tr><th>När</th><th>Läge</th><th>Min</th><th>Pers.</th><th>Valens</th><th>Känslor</th>
 <th>Varn.</th><th></th></tr>{''.join(rows) or '<tr><td colspan=8>Inga sessioner ännu</td></tr>'}</table>
 </body></html>"""
@@ -223,6 +224,22 @@ def log_report(rel: str):
     if not out:
         return Response("Sessionen innehåller inget att rapportera.", media_type="text/plain; charset=utf-8")
     return Response(out.read_text(encoding="utf-8-sig"), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/diag")
+def diag_page():
+    files = sorted(DIAG_DIR.glob("*.zip"), reverse=True) if DIAG_DIR.exists() else []
+    items = "".join(f"<p><a href='/diag/{f.name}'>{f.name}</a> ({f.stat().st_size / 1e6:.1f} MB)</p>" for f in files)
+    return HTMLResponse("<meta name='viewport' content='width=device-width'><h2>Diagnosfiler</h2>"
+                        + (items or "Inga ännu – starta analysen och vänta cirka två minuter."))
+
+
+@app.get("/diag/{name}")
+def diag_file(name: str):
+    path = DIAG_DIR / name
+    if path.parent != DIAG_DIR or path.suffix != ".zip" or not path.is_file():
+        raise HTTPException(404, "Filen finns inte")
+    return FileResponse(path, media_type="application/zip", filename=name)
 
 
 # --------------------------------------------------------------- websocket

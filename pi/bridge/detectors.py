@@ -242,6 +242,12 @@ class HaarDetector(FaceDetector):
 
 
 def create_face_detector(cfg: Config) -> FaceDetector:
+    # Diagnosen vill även se svaga träffar; motorn filtrerar sedan på cfg:s gräns.
+    from dataclasses import replace
+    return _create(replace(cfg, face_score_threshold=min(0.3, cfg.face_score_threshold)))
+
+
+def _create(cfg: Config) -> FaceDetector:
     hef = cfg.model_path(cfg.scrfd_hef)
     if cfg.use_hailo:
         if hef.exists():

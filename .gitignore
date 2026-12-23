@@ -15,3 +15,4 @@ pi/secrets.env
 pi/logs/
 pi/.venv/
 pi/profiles/
+pi/diag/

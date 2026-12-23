@@ -195,6 +195,7 @@ class PhoneCamera(V4L2Camera):
     def __init__(self, cfg: Config):
         super().__init__(cfg)
         self.proc: subprocess.Popen | None = None
+        self.extra_flags: list[str] = []      # sätts av diagnosen
 
     def candidates(self) -> list[str]:
         return [self.cfg.phone_v4l2_device]
@@ -275,6 +276,8 @@ class PhoneCamera(V4L2Camera):
         raise CameraError(f"Telefonens kamera startade inte. Är telefonen upplåst? Senaste fel: {last_error[-300:]}")
 
     def _open_with(self, dev: str, extra: list[str]) -> None:
+        if self.extra_flags:     # diagnosens inställning ersätter storleken
+            extra = [e for e in extra if not e.startswith(("--max-size", "--camera-size"))] + self.extra_flags
         cmd = [self.cfg.scrcpy_path, "--video-source=camera", *extra, f"--v4l2-sink={dev}",
                "--no-playback", "--no-audio", "--no-control"]
         if self._supports("--no-window"):       # scrcpy 3.0+: skapa inget fönster alls

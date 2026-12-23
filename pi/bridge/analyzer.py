@@ -17,6 +17,7 @@ from .cameras import CameraError, CameraSource, create_camera
 from .cloud import CloudAdvisor, CloudRequest
 from .config import Config
 from .detectors import FaceDetector, create_face_detector
+from .diag import Diagnosis
 from .emotion import EMOTIONS, VALENCE, create_emotion_classifier, summarize
 from .events import EventBus, EventDetector
 from .modes import MODES, ModeSettings
@@ -59,6 +60,7 @@ class Engine:
         self.latest: dict | None = None
         self.seq = 0
         self.preview_jpeg: bytes | None = None
+        self.diag: Diagnosis | None = None
 
     # ------------------------------------------------------------ styrning
 
@@ -67,6 +69,10 @@ class Engine:
             raise ValueError(f"Okänt läge: {mode_key}")
         self.stop()
         camera = create_camera(camera_key, self.cfg)   # ValueError om okänd
+        diag = None
+        if not camera.is_thermal:
+            diag = Diagnosis(camera, self.detector.name, self.cfg.face_score_threshold)
+            diag.apply(camera)
         try:
             camera.open()                               # CameraError om den inte går
         except Exception as e:
@@ -76,6 +82,7 @@ class Engine:
             raise
         with self._lock:
             self.camera, self.mode = camera, MODES[mode_key]
+            self.diag = diag
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.alerts.reset()
@@ -93,6 +100,7 @@ class Engine:
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=5)
         self._thread = None
+        self._finish_diag()
         was_running = False
         with self._lock:
             if self.camera:
@@ -166,6 +174,13 @@ class Engine:
                     break
                 continue
 
+            if self.diag and self.diag.due():
+                try:
+                    self._next_variant(camera)
+                except CameraError as e:
+                    failure = str(e)
+                    break
+
             now = time.monotonic()
             fps_n += 1
             if now - fps_t0 >= 2.0:
@@ -192,6 +207,7 @@ class Engine:
 
         # Loopen slutade av sig själv (fel) – städa så att appen ser "stoppad".
         if failure and not self._stop.is_set():
+            self._finish_diag()
             with self._lock:
                 self.last_error = failure
                 if self.camera:
@@ -201,12 +217,42 @@ class Engine:
             self.recorder.stop("fel: " + failure, self.persona.stop_session())
             self.reports.write_later(self.recorder.path)
 
+    # ------------------------------------------------------------- diagnos
+
+    def _next_variant(self, camera) -> None:
+        diag = self.diag
+        while diag.advance():
+            camera.close()
+            diag.apply(camera)
+            try:
+                camera.open()
+            except CameraError as e:
+                diag.failed.append(f"{diag.name}: gick inte att starta ({str(e)[-150:]})")
+                continue
+            diag.restart_clock()
+            self.events.emit("info", "diag", f"Diagnos: provar {diag.name}",
+                             f"{diag.index + 1} av {len(diag.variants)}")
+            return
+        # Alla provade – spara och gå tillbaka till standard.
+        self._finish_diag()
+        if camera.key == "phone_v4l2":
+            camera.close()
+            camera.extra_flags = []
+            camera.open()
+
+    def _finish_diag(self) -> None:
+        if self.diag and not self.diag.done and self.diag.finish():
+            self.events.emit("info", "diag", "Diagnosen är klar", "Hämta zip-filen på loggsidan")
+
     # ------------------------------------------------------- ansikten/känslor
 
     def _analyze_faces(self, frame, mode: ModeSettings, tracker: Tracker, history: deque):
         h, w = frame.shape[:2]
         now = time.monotonic()
-        faces = [f for f in self.detector.detect(frame) if f.size >= mode.min_face_px]
+        found = self.detector.detect(frame)
+        if self.diag:
+            self.diag.observe(frame, found)
+        faces = [f for f in found if f.score >= self.cfg.face_score_threshold and f.size >= mode.min_face_px]
         faces.sort(key=lambda f: f.size, reverse=True)
         faces = faces[: mode.max_faces]
         visible = tracker.update(faces)
