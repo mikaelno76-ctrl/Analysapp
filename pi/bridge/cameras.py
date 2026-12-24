@@ -240,6 +240,8 @@ class PhoneCamera(V4L2Camera):
         """Kameror att prova, bäst gissning först: (kamera-id, extra flaggor)."""
         size = ([f"--camera-size={self.cfg.phone_camera_size}"] if self.cfg.phone_camera_size
                 else ["--max-size=1280"])
+        if self.cfg.phone_camera_fps:
+            size.append(f"--camera-fps={self.cfg.phone_camera_fps}")   # 30 gav skarpare träffar än standard
         if self.cfg.phone_camera_id:                 # låst i config.json
             return [(self.cfg.phone_camera_id, [f"--camera-id={self.cfg.phone_camera_id}", *size])]
         cams = self.list_cameras()
