@@ -23,6 +23,7 @@ import se.analysapp.live.PiEvent
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
 import se.analysapp.settings.NotifyLevel
+import se.analysapp.settings.NotifyDelivery
 import java.util.Locale
 
 private val Green = Color(0xFF2ECC71)
@@ -42,6 +43,9 @@ fun MainScreen(
     onMode: (AnalysisMode) -> Unit,
     onStartStop: () -> Unit,
     onNotifyLevel: (NotifyLevel) -> Unit,
+    notifyDelivery: NotifyDelivery,
+    onNotifyDelivery: (NotifyDelivery) -> Unit,
+    onWatchTest: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenPreview: () -> Unit,
     audioEnabled: Boolean,
@@ -243,6 +247,25 @@ fun MainScreen(
                 }
             }
             Text(notifyLevel.description, color = Muted, fontSize = 13.sp)
+            HorizontalDivider(color = Color(0xFF2A2F37))
+            Text("Visning", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NotifyDelivery.entries.forEach { delivery ->
+                    FilterChip(
+                        selected = delivery == notifyDelivery,
+                        onClick = { onNotifyDelivery(delivery) },
+                        label = { Text(delivery.label) },
+                    )
+                }
+            }
+            Text(notifyDelivery.description, color = Muted, fontSize = 13.sp)
+            if (notifyDelivery != NotifyDelivery.PHONE) {
+                Text("Tillåt Analysapp i Garmin Connect eller klockans app. Ställ vibration på klockan, " +
+                    "inte i telefonen. Prova Klocka + om inget kommer fram. Android kan fortfarande visa " +
+                    "en tyst avisering för bakgrundstjänsten.",
+                    color = Muted, fontSize = 13.sp)
+                OutlinedButton(onClick = onWatchTest) { Text("Testa klockavisering") }
+            }
         }
 
         Section("Loggar och bild") {

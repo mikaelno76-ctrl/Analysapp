@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -62,8 +64,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var pendingWatchTest = false
     private val askNotifications =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (pendingWatchTest) {
+                pendingWatchTest = false
+                if (granted) scheduleWatchTest()
+                else Toast.makeText(this, "Aviseringar måste tillåtas för klocktestet", Toast.LENGTH_LONG).show()
+            }
+        }
+
+    private fun onWatchTest() {
+        if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this)) {
+            pendingWatchTest = true
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else scheduleWatchTest()
+    }
+
+    private fun scheduleWatchTest() {
+        val app = applicationContext
+        Toast.makeText(this, "Test skickas om 3 sekunder. Byt gärna app.", Toast.LENGTH_SHORT).show()
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!Notifier.testWatch(app)) {
+                Toast.makeText(app, "Klocktest blockerat – kontrollera Androids aviseringar", Toast.LENGTH_LONG).show()
+            }
+        }, 3_000)
+    }
 
     private val askMicrophone =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -90,6 +116,7 @@ class MainActivity : ComponentActivity() {
                 val live by viewModel.live.collectAsStateWithLifecycle()
                 val events by viewModel.events.collectAsStateWithLifecycle()
                 val notifyLevel by viewModel.notifyLevel.collectAsStateWithLifecycle()
+                val notifyDelivery by viewModel.notifyDelivery.collectAsStateWithLifecycle()
                 val audioEnabled by viewModel.audioEnabled.collectAsStateWithLifecycle()
                 val attractionEnabled by viewModel.attractionEnabled.collectAsStateWithLifecycle()
                 val overlayEnabled by viewModel.overlayEnabled.collectAsStateWithLifecycle()
@@ -102,6 +129,9 @@ class MainActivity : ComponentActivity() {
                     onMode = viewModel::selectMode,
                     onStartStop = viewModel::toggleStartStop,
                     onNotifyLevel = viewModel::setNotifyLevel,
+                    notifyDelivery = notifyDelivery,
+                    onNotifyDelivery = viewModel::setNotifyDelivery,
+                    onWatchTest = ::onWatchTest,
                     onOpenLogs = { openInBrowser("/logs") },
                     onOpenPreview = { openInBrowser("/preview.jpg") },
                     audioEnabled = audioEnabled,

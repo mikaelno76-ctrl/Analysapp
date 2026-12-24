@@ -208,3 +208,23 @@ Vid vänteläge spelar mikrofonen inte in. Om ljud behöver aktiveras, gör det
 medan Analysapp är synlig, så att Android kan ge mikrofontjänsten behörighet.
 Denna ändring kräver endast uppdatering av Android-APK om Pi:n redan kör
 röstanalysgrenen. Använd knappen när du står still.
+
+### Diskreta smartklockeaviseringar
+
+Under **Aviseringar → Visning** kan du välja **Klocka** (nytt standardläge),
+**Klocka +** (kompatibilitetsläge) eller **Telefon** (tidigare aviseringar).
+Valet Alla/Viktiga/Av styr fortfarande vilka händelser som skickas.
+Klocklägena använder separata Androidkanaler med kort text och utan ljud,
+telefonvibration eller popup som standard. Klocka försöker även dölja
+statusikonen; Klocka + har normal prioritet för klockor som filtrerar
+minimala aviseringar. Upprepade meddelanden begränsas och live-status
+uppdateras inte löpande som avisering. Android kräver fortfarande en
+avisering för bakgrundstjänsten, markerad som lokal.
+
+Anslut din klocka och tillåt Analysapp: i Garmin Connect, Mer → Inställningar
+→ Aviseringar → Appaviseringar. Aktivera smartaviseringar och vibration
+på klockan. Tryck **Testa klockavisering** och byt gärna app under de tre
+sekunderna före testet. Om klockan inte reagerar, prova Klocka +.
+Ingen egen Garmin-app eller Pi-ändring krävs. Android och klockan bestämmer
+den slutliga visningen och vibrationens längd; detta är en speglad
+Androidavisering, inte direkt kommunikation med klockan.

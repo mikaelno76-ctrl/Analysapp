@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import se.analysapp.BuildConfig
 import se.analysapp.settings.AppSettings
+import se.analysapp.settings.NotifyDelivery
 import se.analysapp.ui.AnalysisController
 import se.analysapp.ui.Connection
 import java.util.Locale
@@ -55,7 +56,7 @@ class LiveMonitorService : Service() {
         goForeground()
         scope.launch {
             combine(AnalysisController.state, AppSettings.overlayEnabled, AppSettings.audioEnabled,
-                AnalysisController.appVisible) { _, _, _, _ -> Unit }.collect { sync() }
+                AnalysisController.appVisible, AppSettings.notifyDelivery) { _, _, _, _, _ -> Unit }.collect { sync() }
         }
         scope.launch {
             while (isActive) {
@@ -125,7 +126,7 @@ class LiveMonitorService : Service() {
             lastErrorToast = s.message
             Toast.makeText(this, s.message, Toast.LENGTH_SHORT).show()
         } else if (!s.isError) lastErrorToast = null
-        val notification = "$title|$detail"
+        val notification = "$title|$detail|${AppSettings.notifyDelivery.value}"
         if (notification != lastNotification) {
             lastNotification = notification
             Notifier.updateOngoing(this, title, detail)
@@ -146,7 +147,8 @@ class LiveMonitorService : Service() {
                 val a = parseAnalysis(json)
                 LiveRepository.setAnalysis(a)
                 val now = System.currentTimeMillis()
-                if (now - lastOngoingUpdate > 2_000 && !AnalysisController.state.value.busy) {
+                if (AppSettings.notifyDelivery.value == NotifyDelivery.PHONE &&
+                    now - lastOngoingUpdate > 2_000 && !AnalysisController.state.value.busy) {
                     lastOngoingUpdate = now
                     val suffix = if (AppSettings.audioEnabled.value && !micReady) " · mikrofon ej aktiv" else ""
                     Notifier.updateOngoing(this, "Analys pågår", summaryLine(a) + suffix)

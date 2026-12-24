@@ -20,6 +20,8 @@ import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
 import se.analysapp.settings.AppSettings
 import se.analysapp.settings.NotifyLevel
+import se.analysapp.settings.NotifyDelivery
+import se.analysapp.live.Notifier
 
 enum class Connection { CHECKING, CONNECTED, DISCONNECTED }
 
@@ -52,6 +54,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val events: StateFlow<List<PiEvent>> = LiveRepository.events
     val liveConnected: StateFlow<Boolean> = LiveRepository.connected
     val notifyLevel: StateFlow<NotifyLevel> = AppSettings.notifyLevel
+    val notifyDelivery: StateFlow<NotifyDelivery> = AppSettings.notifyDelivery
     val audioEnabled: StateFlow<Boolean> = AppSettings.audioEnabled
     val attractionEnabled: StateFlow<Boolean> = AppSettings.attractionEnabled
     val overlayEnabled: StateFlow<Boolean> = AppSettings.overlayEnabled
@@ -97,7 +100,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(mode = mode) }
     }
 
-    fun setNotifyLevel(level: NotifyLevel) = AppSettings.setNotifyLevel(getApplication(), level)
+    fun setNotifyLevel(level: NotifyLevel) {
+        AppSettings.setNotifyLevel(getApplication(), level)
+        if (level == NotifyLevel.OFF) Notifier.clearEventNotifications(getApplication())
+    }
+
+    fun setNotifyDelivery(delivery: NotifyDelivery) {
+        if (AppSettings.notifyDelivery.value != delivery) {
+            Notifier.clearEventNotifications(getApplication())
+            AppSettings.setNotifyDelivery(getApplication(), delivery)
+        }
+    }
 
     /** Anropas först när mikrofonbehörigheten är klar (MainActivity frågar). */
     fun setAudioEnabled(on: Boolean) {

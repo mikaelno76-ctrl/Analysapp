@@ -14,11 +14,25 @@ enum class NotifyLevel(val label: String, val description: String) {
     OFF("Av", "Inga aviseringar – bara live-panelen"),
 }
 
+/** How events are presented; independent from which events are selected. */
+enum class NotifyDelivery(val label: String, val description: String) {
+    WATCH("Klocka", "Kort text, inget ljud eller vibration på telefonen. Dold statusikon där Android tillåter."),
+    WATCH_COMPAT("Klocka +", "Alternativ om klockan inte tar emot tysta aviseringar. En liten telefonikon kan synas."),
+    PHONE("Telefon", "Vanliga Androidaviseringar med telefonens valda ljud och popupinställningar."),
+}
+
 /** Sparade inställningar (överlever omstart av appen). */
 object AppSettings {
     private const val PREFS = "analysapp"
     private val _notifyLevel = MutableStateFlow(NotifyLevel.WARNINGS)
     val notifyLevel: StateFlow<NotifyLevel> = _notifyLevel.asStateFlow()
+    private val _notifyDelivery = MutableStateFlow(NotifyDelivery.WATCH)
+    val notifyDelivery: StateFlow<NotifyDelivery> = _notifyDelivery.asStateFlow()
+
+    fun setNotifyDelivery(context: Context, delivery: NotifyDelivery) {
+        _notifyDelivery.value = delivery
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("notify_delivery", delivery.name).apply()
+    }
 
     /** Ska telefonens mikrofon skickas till Pi:n medan analysen kör? */
     private val _audioEnabled = MutableStateFlow(false)
@@ -57,6 +71,9 @@ object AppSettings {
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val saved = prefs.getString("notify", null)
+        _notifyDelivery.value = NotifyDelivery.entries.firstOrNull {
+            it.name == prefs.getString("notify_delivery", null)
+        } ?: NotifyDelivery.WATCH
         _notifyLevel.value = NotifyLevel.entries.firstOrNull { it.name == saved } ?: NotifyLevel.WARNINGS
         _audioEnabled.value = prefs.getBoolean("audio", false)
         _attractionEnabled.value = prefs.getBoolean("attraction", false)
