@@ -46,12 +46,13 @@ class Config:
     phone_v4l2_device: str = "/dev/video10"   # v4l2loopback-enheten scrcpy skriver till
     phone_camera_facing: str = "front"        # "front" (selfie, mot användaren) eller "back"
     phone_camera_size: str = ""               # tomt = telefonen väljer, t.ex. "1920x1080" för att tvinga
-    phone_camera_fps: int = 15
+    phone_camera_fps: int = 30
     phone_camera_id: str = ""                 # tomt = prova alla, t.ex. "3" för att låsa framkameran
     scrcpy_path: str = "scrcpy"
     camera_open_timeout_s: float = 8.0
 
     # --- Analys ---
+    camera_rotation: str = "auto"     # "auto", eller 0 / 90 / 180 / 270 (medurs)
     face_score_threshold: float = 0.55
     uncertain_below: float = 0.45   # lägre säkerhet än så = "osäker" (krok för moln-AI senare)
 

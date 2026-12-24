@@ -144,3 +144,5 @@ Packa upp zip-filen och installera APK:n på telefonen.
 Utöver de åtta grundkänslorna tolkas finare lägen (road, nöjd, lättad, förvirrad, skeptisk, frustrerad, spänd, koncentrerad m.fl.). Det är gissningar, inte mätningar.
 
 När en session stoppas sparas en rapport på svenska bredvid loggen (`.rapport.txt`). Den öppnas via länken **rapport** på loggsidan. Med moln-nyckel skrivs den i löpande text av den billiga modellen; bara siffror och känsloord skickas. Stäng av med `"report_cloud": false` i `pi/config.json`.
+
+Bilden vänds rätt automatiskt. Vill du låsa den, sätt `"camera_rotation"` till 0, 90, 180 eller 270 i `pi/config.json`.

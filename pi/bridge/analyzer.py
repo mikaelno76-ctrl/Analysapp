@@ -21,6 +21,7 @@ from .emotion import EMOTIONS, VALENCE, create_emotion_classifier, summarize
 from .events import EventBus, EventDetector
 from .modes import MODES, ModeSettings
 from .nuance import interpret
+from .orient import AutoRotate
 from .persona import Persona
 from .recorder import SessionRecorder
 from .report import ReportWriter
@@ -139,6 +140,7 @@ class Engine:
         group_history: deque = deque()          # (tid, valens) för trendberäkning
         thermal_history: deque = deque()
         frame_interval = 1.0 / mode.target_fps
+        orient = AutoRotate(self.cfg.camera_rotation)
         last_preview = 0.0
         fps_t0, fps_n, errors = time.monotonic(), 0, 0
         failure: str | None = None
@@ -152,6 +154,7 @@ class Engine:
                 if camera.is_thermal:
                     result, drawn = self._analyze_thermal(frame, thermal_history)
                 else:
+                    frame = orient.apply(frame, self.detector, time.monotonic())
                     result, drawn = self._analyze_faces(frame, mode, tracker, group_history)
                 errors = 0
             except CameraError as e:
