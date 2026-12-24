@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
                     attractionEnabled = attractionEnabled,
                     onAttraction = viewModel::setAttractionEnabled,
                     onConversation = viewModel::setConversation,
+                    onPets = viewModel::setPets,
                     overlayEnabled = overlayEnabled,
                     onOverlay = ::onOverlayToggle,
                     onEnroll = viewModel::enroll,

@@ -58,10 +58,10 @@ class Config:
 
     # --- Ljud (telefonens mikrofon via appen) ---
     audio_enabled: bool = True
-    asr_model: str = "KBLab/kb-whisper-base"   # "KBLab/kb-whisper-small" = bättre men långsammare
+    asr_model: str = "base"   # flerspråkig Whisper, även svenska
     asr_compute_type: str = "int8"
     asr_threads: int = 2
-    asr_language: str = "sv"
+    asr_language: str = "auto"
     speaker_onnx: str = "voxceleb_resnet34_LM.onnx"
 
     # --- Jag-profil (ditt ansikte och din röst, sparas bara på Pi:n) ---

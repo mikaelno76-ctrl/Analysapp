@@ -1,5 +1,5 @@
 """
-Tal till text (lokalt, KB-Whisper via faster-whisper) och en snabb tolkning av orden.
+Tal till text (lokalt, Whisper via faster-whisper) och en snabb tolkning av orden.
 
 Textanalysen är medvetet enkel och lokal: en svensk ordlista med positiva och
 negativa ord, nekationer ("inte bra") och förstärkare ("jättebra"). När den är
@@ -10,6 +10,7 @@ Hela texten sparas aldrig i loggarna, bara analysen och några nyckelord.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import re
 import threading
@@ -20,8 +21,16 @@ import numpy as np
 log = logging.getLogger("pi_bridge")
 
 
+@dataclass(frozen=True)
+class Transcript:
+    text: str = ""
+    language: str | None = None
+    probability: float | None = None
+    automatic: bool = False
+
+
 class Transcriber:
-    """Laddar KB-Whisper i bakgrunden; tills den är klar ger transcribe() tom text."""
+    """Laddar Whisper i bakgrunden; tills den är klar ger transcribe() tom text."""
 
     def __init__(self, model: str, compute_type: str = "int8", threads: int = 2, language: str = "sv"):
         self.model_name, self.language = model, language
@@ -55,15 +64,22 @@ class Transcriber:
         return self.model is not None
 
     def transcribe(self, pcm: np.ndarray) -> str:
+        return self.transcribe_with_language(pcm).text
+
+    def transcribe_with_language(self, pcm: np.ndarray) -> Transcript:
         if not self.model:
-            return ""
-        segments, _info = self.model.transcribe(
-            pcm, language=self.language, beam_size=1, vad_filter=False,
+            return Transcript()
+        automatic = self.language == "auto"
+        segments, info = self.model.transcribe(
+            pcm, language=None if automatic else self.language, beam_size=1, vad_filter=False,
             condition_on_previous_text=False, without_timestamps=True)
-        return " ".join(s.text.strip() for s in segments).strip()
+        text = " ".join(s.text.strip() for s in segments
+                        if getattr(s, "avg_logprob", 0) >= -1.2 and
+                        getattr(s, "no_speech_prob", 0) < .6).strip()
+        return Transcript(text, info.language, info.language_probability if automatic else None, automatic)
 
     def status(self) -> dict:
-        return {"model": self.model_name, "ready": self.ready, "loading": self.loading, "error": self.error}
+        return {"model": self.model_name, "ready": self.ready, "loading": self.loading, "error": self.error, "automatic": self.language == "auto"}
 
 
 # --------------------------------------------------------------- ordlistor

@@ -52,6 +52,12 @@ object AnalysisController {
                 cloudCallsToday = st.cloudCallsToday,
                 audioReceiving = st.audioReceiving,
                 asrReady = st.asrReady,
+                languageAuto = st.languageAuto,
+                languageMessage = st.languageMessage,
+                petsAvailable = st.petsAvailable,
+                petsActive = running && st.petsActive,
+                petsMessage = st.petsMessage,
+                petsNext = !running && s.petsNext,
                 conversationAvailable = st.conversationAvailable,
                 conversationActive = running && st.conversationActive,
                 conversationMessage = st.conversationMessage,
@@ -105,10 +111,14 @@ object AnalysisController {
                                 isError = true) }
                             return@withLock
                         }
+                        if (s.petsNext && (s.petsAvailable != true || s.camera == CameraSource.THERMAL)) {
+                            mutableState.update { it.copy(message = "Husdjur kräver lokal djurmodell och vanlig kamera", isError = true) }
+                            return@withLock
+                        }
                         LiveRepository.clearSession()
                         // Consume this choice even if the response is lost.
-                        mutableState.update { it.copy(conversationNext = false) }
-                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext)
+                        mutableState.update { it.copy(conversationNext = false, petsNext = false) }
+                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext, s.petsNext)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(

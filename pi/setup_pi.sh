@@ -88,11 +88,11 @@ if [ ! -s models/scrfd_2.5g.hef ]; then
     [ -s models/scrfd_2.5g.hef ] || gul "Fick ingen Hailo-modell att fungera – pi_bridge kör då på CPU"
 fi
 
-# Svensk tal-till-text (KB-Whisper) laddas ner en gång till ~/.cache/huggingface
+# Flerspråkig tal-till-text (Whisper) laddas ner en gång till ~/.cache/huggingface
 if .venv/bin/python -c "import faster_whisper" 2>/dev/null; then
-    echo "  hämtar KB-Whisper (svensk tal-till-text, ~150 MB första gången)"
-    .venv/bin/python -c "from faster_whisper import WhisperModel; WhisperModel('KBLab/kb-whisper-base', device='cpu', compute_type='int8')" \
-        >/dev/null 2>&1 && echo "  KB-Whisper klar" || gul "KB-Whisper gick inte att hämta nu – försöker igen när pi_bridge startar"
+    echo "  hämtar flerspråkig Whisper base (första gången)"
+    .venv/bin/python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')" \
+        >/dev/null 2>&1 && echo "  Whisper klar" || gul "Whisper gick inte att hämta nu – försöker igen när pi_bridge startar"
 fi
 
 grön "4/6 Virtuell kamera för telefonen (v4l2loopback på /dev/video10)"

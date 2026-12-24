@@ -53,6 +53,7 @@ fun MainScreen(
     attractionEnabled: Boolean,
     onAttraction: (Boolean) -> Unit,
     onConversation: (Boolean) -> Unit,
+    onPets: (Boolean) -> Unit,
     overlayEnabled: Boolean,
     onOverlay: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
@@ -146,6 +147,12 @@ fun MainScreen(
             Text("Pi:n försöker skilja röster åt lokalt i individuella lägen. Tillfälliga röstprofiler " +
                 "raderas när sessionen avslutas. Använd med informerade deltagare. Hela meningar sparas inte.",
                 color = Muted, fontSize = 13.sp)
+            if (audioEnabled && state.languageAuto != null) {
+                Text(if (state.languageAuto == true) {
+                    if (state.running && state.languageMessage.isNotBlank()) state.languageMessage
+                    else "Automatisk språkigenkänning · språkbyten syns i rapporten"
+                } else "Talmodellen är låst till ett språk på Pi:n", color = Muted, fontSize = 13.sp)
+            }
             if (audioEnabled && state.diarizationAvailable == false) {
                 Text("Röstseparering är inte tillgänglig på Pi:n; kontrollera röstmodellen eller konfigurationen.",
                     color = Amber, fontSize = 13.sp)
@@ -208,6 +215,27 @@ fun MainScreen(
                 else -> "Högst 30 textfrågor per samtal inom Pi:ns dygnsgräns"
             }
             Text(note, color = if (state.conversationActive) Green else Muted, fontSize = 13.sp)
+        }
+
+        Section("Husdjur (experimentellt)") {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Hundar och katter", modifier = Modifier.weight(1f), color = Color.White, fontSize = 17.sp)
+                Switch(
+                    checked = if (state.running) state.petsActive else state.petsNext,
+                    onCheckedChange = onPets,
+                    enabled = !locked && ((state.petsAvailable == true && state.camera != CameraSource.THERMAL) || state.petsNext),
+                )
+            }
+            val note = when {
+                state.petsAvailable == null -> "Uppdatera Pi:n"
+                state.petsAvailable == false -> "Installera husdjursmodellen på Pi:n"
+                state.camera == CameraSource.THERMAL -> "Kräver vanlig kamera"
+                state.petsActive -> state.petsMessage
+                else -> "Gäller nästa session"
+            }
+            Text(note, color = Muted, fontSize = 13.sp)
+            Text("Lokala bildobservationer av närvaro och förändrad position i bild. " +
+                "Inga slutsatser om känslor eller djurläten.", color = Muted, fontSize = 13.sp)
         }
 
         Section("Jag") {

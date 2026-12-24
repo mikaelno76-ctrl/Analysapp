@@ -147,6 +147,42 @@ När en session stoppas sparas en rapport på svenska bredvid loggen (`.rapport.
 
 Bilden vänds rätt automatiskt. Vill du låsa den, sätt `"camera_rotation"` till 0, 90, 180 eller 270 i `pi/config.json`.
 
+### Flerspråkiga samtal och husdjur (experimentellt)
+
+Uppdatera både Pi och Android från `feature/languages-and-pets`.
+Kör från projektets rot på Pi:n:
+
+```bash
+bash pi/setup_multilingual.sh
+bash pi/setup_pets.sh
+sudo systemctl restart pi-bridge
+```
+
+Det första skriptet hämtar flerspråkiga Whisper base och ändrar vid behov
+`asr_model` och `asr_language` i config.json, med en säkerhetskopia.
+Det andra hämtar MobileNet-SSD från en fast version av
+[chuanqi305/MobileNet-SSD](https://github.com/chuanqi305/MobileNet-SSD).
+Båda modellerna körs lokalt på CPU. Om någon modell hämtas långsamt, vänta
+tills skriptet är klart. Äldre svenska modellen kan återställas med
+`"asr_model": "KBLab/kb-whisper-base", "asr_language": "sv"`.
+
+* Språket uppskattas för varje transkriberat talavsnitt. Två avsnitt i följd
+  med minst 2 sekunder och modellens språkpoäng minst 0,80 krävs för ett
+  stabilt språkbyte. Korta ord, blandade språk och buller kan missas.
+  Språkbyten visas i status och rapport, och säger inget säkert om en persons
+  språkkunskaper eller avsikter.
+* Med **AI-samtalsminne** (frivilligt per session med deltagarnas samtycke)
+  tolkas flerspråkig text i sitt sammanhang. Rapporten är på svenska.
+  AI:n kan markera uttryckliga kommentarer om översättning, gemensamt språk
+  och att stänga en deltagare ute. Ingen full transkription eller översättning
+  sparas. Utan samtalsminne används svensk ordlista endast för svenskt tal.
+* **Husdjur** aktiveras inför nästa session. En lokal hund-/kattmodell tar
+  stickprov med minst 1,5 sekunders mellanrum. Rapporten räknar stickprov med
+  upptäckta djur, samtidiga ansikten och förändrad position i bild.
+  Detta är inga unika djur-ID:n och ingen säker bedömning av rörelser,
+  känslor, hälsa eller läten. Inga djurdata skickas till molnet för analys.
+  Värmekamera stöds inte. Modellfilerna laddas vid omstart av Pi-tjänsten.
+
 ### AI-samtalsminne i Dialog och Möte
 
 Uppdatera både Pi och Android. Slå på ljudet och kontrollera att Pi:n har en

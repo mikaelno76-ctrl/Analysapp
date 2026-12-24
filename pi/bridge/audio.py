@@ -42,6 +42,9 @@ class Utterance:
     tone: dict | None = None
     text: str = ""               # sparas ALDRIG i loggar (bara analysen)
     text_analysis: dict | None = None
+    language: str | None = None
+    language_probability: float | None = None
+    language_auto: bool = False
 
     @property
     def duration(self) -> float:

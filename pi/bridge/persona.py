@@ -14,6 +14,7 @@ import cv2
 from .audio import SR, AudioHub, ToneBaseline, Utterance, prosody
 from .cloud import CloudAdvisor
 from .conversation import Conversation
+from .languages import LanguageTracker
 from .config import Config
 from .diarization import FaceActivity, SpeakerRegistry
 from .emotion import VALENCE, summarize
@@ -41,6 +42,7 @@ class Persona:
         self._session_lock = threading.RLock()
         self.generation = 0
         self.conversation = None
+        self.languages = LanguageTracker()
         self.diarization = False
         self.speakers = self._new_speakers()
         self.face_activity = FaceActivity()
@@ -87,6 +89,7 @@ class Persona:
             self.last_speech = None
             self.me_face_valence, self.me_face_summary = None, None
             self.me_face_seen = -1e9
+            self.languages = LanguageTracker()
             self.conversation = Conversation(self.cloud) if conversation else None
             self.active = True
 
@@ -283,9 +286,12 @@ class Persona:
             self.transcriber.retry_if_needed()
         if self.transcriber and self.transcriber.ready:
             t0 = time.monotonic()
-            u.text = self.transcriber.transcribe(u.pcm)
+            transcript = self.transcriber.transcribe_with_language(u.pcm)
+            u.text, u.language, u.language_probability, u.language_auto = (
+                transcript.text, transcript.language, transcript.probability, transcript.automatic)
             log.debug("Tal till text %.1f s för %.1f s ljud", time.monotonic() - t0, u.duration)
-        u.text_analysis = analyze_text(u.text) if u.text else None
+        u.text_analysis = analyze_text(u.text) if u.text and u.language == "sv" and (
+            not u.language_auto or (u.language_probability or 0) >= .8) else None
         with self._session_lock:
             if self.active and u.generation == self.generation:
                 self._interpret(u)
@@ -343,12 +349,15 @@ class Persona:
             voiced_seconds = len(u.voiced) / SR if u.voiced is not None else u.duration
             info["voiced_seconds"] = round(voiced_seconds, 2)
             self.speakers.record(u.speaker_key, voiced_seconds, u.tone["label"])
+        if u.language_auto and u.text:
+            info["language_auto"] = True
+            info.update(self.languages.observe(u.language, u.language_probability, u.duration))
         if self.conversation:
             info["keywords"] = []
             info["mismatch"] = False
             if u.text and u.text.strip():
                 speaker = u.speaker_key if self.diarization and u.speaker_status == "matched" else "okänd"
-                info.update(self.conversation.add(u.text, speaker, u.end))
+                info.update(self.conversation.add(u.text, speaker, u.end, info.get("language")))
                 if speaker != "okänd" and u.face_valence is not None:
                     info["linked_valence"] = round(float(u.face_valence), 2)
         self.last_speech = info
@@ -372,7 +381,7 @@ class Persona:
         cloud_face_v = face_v if u.speaker == "jag" else None
         cloud_mismatch = bool(ta.get("hits") and ta["sentiment"] > 0.3 and
                               ((cloud_face_v is not None and cloud_face_v < -0.2) or tense))
-        if not self.conversation and u.text and (cloud_mismatch or uncertain):
+        if not self.conversation and u.text and u.language == "sv" and (cloud_mismatch or uncertain):
             ask = {"text": u.text, "speaker": "the user" if u.speaker == "jag" else "another person",
                    "tone": u.tone["label"].replace("/", " or "),
                    "face": f"valence {cloud_face_v:+.2f}" if cloud_face_v is not None else "not visible"}
@@ -475,7 +484,9 @@ class Persona:
 
     def status(self) -> dict:
         context = self.conversation
-        return {"conversation": {"active": context is not None,
+        return {"language": {"automatic": bool(self.transcriber and self.transcriber.language == "auto"),
+                             "message": self.languages.status() if self.active else ""},
+                "conversation": {"active": context is not None,
                                  "available": bool(self.transcriber and self.cloud.enabled),
                                  "message": context.status() if context else ""},
                 "audio": self.audio.status(),

@@ -24,6 +24,7 @@ from .modes import MODES, ModeSettings
 from .nuance import interpret
 from .orient import AutoRotate
 from .persona import Persona
+from .pets import PetObserver
 from .recorder import SessionRecorder
 from .report import ReportWriter
 from .tracker import Track, Tracker
@@ -47,6 +48,8 @@ class Engine:
         self.reports = ReportWriter(cfg, self.cloud)
         self.alerts = EventDetector(cfg, self.events)
         self.persona = Persona(cfg, self.events, self.recorder, self.cloud)
+        self.pets = PetObserver(cfg.model_path("pet_deploy.prototxt").parent)
+        self.pets_active = False
 
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -66,11 +69,13 @@ class Engine:
     # ------------------------------------------------------------ styrning
 
     def start(self, mode_key: str, camera_key: str, attraction: bool = False,
-              conversation: bool = False) -> None:
+              conversation: bool = False, pets: bool = False) -> None:
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
         if conversation and not (MODES[mode_key].report_individuals and self.cfg.audio_enabled and self.cloud.enabled):
             raise ValueError("AI-samtalsminne kräver dialog eller möte, ljud och en aktiv molnnyckel")
+        if pets and (self.pets.net is None or camera_key == "thermal_cam"):
+            raise ValueError("Husdjursanalys kräver installerad modell och vanlig kamera")
         self.stop()
         camera = create_camera(camera_key, self.cfg)   # ValueError om okänd
         try:
@@ -85,11 +90,13 @@ class Engine:
             self.attraction_enabled = attraction
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
+        self.pets_active = pets
+        self.pets.reset()
         self.alerts.reset()
         self.cloud.reset_session()
         self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
-                            conversation=conversation)
+                            conversation=conversation, pets=pets)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -109,6 +116,7 @@ class Engine:
             self.camera = None
             self.running = False
             self.attraction_enabled = False
+            self.pets_active = False
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
             self._finish_session("stopp")
@@ -134,6 +142,8 @@ class Engine:
                 "running_seconds": round(time.time() - self.started_at) if active and self.started_at else 0,
                 "seq": self.seq,
                 "event_seq": self.events.last_seq,
+                "pets": {"available": self.pets.net is not None, "active": active and self.pets_active,
+                         "message": self.pets.message if active and self.pets_active else self.pets.error or ""},
                 "cloud": {"enabled": self.cloud.enabled, "providers": self.cloud.providers,
                           "calls_today": self.cloud.usage["calls_today"]},
                 **self.persona.status(),
@@ -165,6 +175,10 @@ class Engine:
                 else:
                     frame = orient.apply(frame, self.detector, time.monotonic())
                     result, drawn = self._analyze_faces(frame, mode, tracker, group_history)
+                    if self.pets_active:
+                        sample = self.pets.sample(frame, result["people_count"])
+                        if sample is not None:
+                            self.recorder.utterance(sample)
                 errors = 0
             except CameraError as e:
                 log.error("%s", e)

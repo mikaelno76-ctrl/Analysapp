@@ -40,6 +40,12 @@ data class UiState(
     val conversationAvailable: Boolean? = null,
     val conversationActive: Boolean = false,
     val conversationMessage: String = "",
+    val languageAuto: Boolean? = null,
+    val languageMessage: String = "",
+    val petsAvailable: Boolean? = null,
+    val petsActive: Boolean = false,
+    val petsMessage: String = "",
+    val petsNext: Boolean = false,
     val conversationNext: Boolean = false,
     val asrReady: Boolean = false,
     val faceEnrolled: Boolean = false,
@@ -95,7 +101,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectCamera(camera: CameraSource) {
         if (_state.value.running || _state.value.busy) return
         AppSettings.saveCamera(getApplication(), camera)
-        _state.update { it.copy(camera = camera) }
+        _state.update { it.copy(camera = camera, petsNext = if (camera == CameraSource.THERMAL) false else it.petsNext) }
     }
 
     fun selectMode(mode: AnalysisMode) {
@@ -121,6 +127,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!on) _state.update { it.copy(conversationNext = false) }
         AppSettings.setAudioEnabled(getApplication(), on)
         if (LiveMonitorService.alive) LiveMonitorService.audioChanged(getApplication())
+    }
+
+    fun setPets(on: Boolean) {
+        _state.update { if (it.running || it.busy) it else it.copy(petsNext = on) }
     }
 
     fun setConversation(on: Boolean) {
