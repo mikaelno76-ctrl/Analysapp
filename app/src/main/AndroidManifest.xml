@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Aviseringar (Android 13+ frågar användaren) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Bakgrundstjänst som håller kontakten med Pi:n medan analysen kör -->
@@ -37,7 +38,7 @@
             android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Tar emot analysresultat från en USB-ansluten Raspberry Pi och visar aviseringar" />
+                android:value="Styr analys på USB-ansluten Raspberry Pi med frivillig flytande knapp och visar status" />
         </service>
     </application>
 </manifest>

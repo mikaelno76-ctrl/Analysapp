@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,12 +18,49 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import se.analysapp.live.Notifier
+import se.analysapp.live.LiveMonitorService
+import se.analysapp.settings.AppSettings
+import se.analysapp.ui.AnalysisController
 import se.analysapp.ui.MainScreen
 import se.analysapp.ui.MainViewModel
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    private var requestingOverlay = false
+
+    private val askOverlay = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        requestingOverlay = false
+        if (Settings.canDrawOverlays(this)) enableOverlay()
+        else Toast.makeText(this, "Ge Analysapp behörighet att visas över andra appar", Toast.LENGTH_LONG).show()
+    }
+
+    private fun enableOverlay() {
+        AppSettings.setOverlayEnabled(this, true)
+        val ok = if (LiveMonitorService.alive) LiveMonitorService.audioChanged(this) else LiveMonitorService.start(this)
+        if (!ok) {
+            AppSettings.setOverlayEnabled(this, false)
+            Toast.makeText(this, "Kunde inte starta flytande knapp", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun onOverlayToggle(on: Boolean) {
+        if (!on) {
+            AppSettings.setOverlayEnabled(this, false)
+            return
+        }
+        if (Settings.canDrawOverlays(this)) enableOverlay()
+        else if (!requestingOverlay) {
+            requestingOverlay = true
+            runCatching {
+                askOverlay.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }.onFailure {
+                requestingOverlay = false
+                Toast.makeText(this, "Öppna Inställningar → Visa över andra appar", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -40,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AnalysisController.initialize(this)
         Notifier.ensureChannels(this)
         if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this)) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -52,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 val notifyLevel by viewModel.notifyLevel.collectAsStateWithLifecycle()
                 val audioEnabled by viewModel.audioEnabled.collectAsStateWithLifecycle()
                 val attractionEnabled by viewModel.attractionEnabled.collectAsStateWithLifecycle()
+                val overlayEnabled by viewModel.overlayEnabled.collectAsStateWithLifecycle()
                 MainScreen(
                     state = state,
                     live = live,
@@ -67,6 +108,8 @@ class MainActivity : ComponentActivity() {
                     onAudio = ::onAudioToggle,
                     attractionEnabled = attractionEnabled,
                     onAttraction = viewModel::setAttractionEnabled,
+                    overlayEnabled = overlayEnabled,
+                    onOverlay = ::onOverlayToggle,
                     onEnroll = viewModel::enroll,
                     onForgetMe = viewModel::forgetMe,
                 )
@@ -83,10 +126,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AnalysisController.appVisible.value = true
         viewModel.startPolling()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (AppSettings.overlayEnabled.value && !Settings.canDrawOverlays(this)) {
+            AppSettings.setOverlayEnabled(this, false)
+        }
+        // Reacquire microphone foreground capability from a visible activity if needed.
+        if (LiveMonitorService.alive) LiveMonitorService.audioChanged(this)
+        else if (AppSettings.overlayEnabled.value) enableOverlay()
+    }
+
     override fun onStop() {
+        AnalysisController.appVisible.value = false
         super.onStop()
         viewModel.stopPolling()
     }

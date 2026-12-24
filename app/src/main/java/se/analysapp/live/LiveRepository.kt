@@ -19,6 +19,8 @@ object LiveRepository {
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
+    fun clearSession() { _analysis.value = null; _events.value = emptyList() }
+
     fun setAnalysis(a: LiveAnalysis) { _analysis.value = a }
 
     fun addEvent(e: PiEvent) = _events.update { list ->

@@ -1,6 +1,8 @@
 package se.analysapp.settings
 
 import android.content.Context
+import se.analysapp.model.AnalysisMode
+import se.analysapp.model.CameraSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,12 +28,39 @@ object AppSettings {
     private val _attractionEnabled = MutableStateFlow(false)
     val attractionEnabled: StateFlow<Boolean> = _attractionEnabled.asStateFlow()
 
+    private val _overlayEnabled = MutableStateFlow(false)
+    val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
+
+    fun setOverlayEnabled(context: Context, on: Boolean) {
+        _overlayEnabled.value = on
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("overlay", on).apply()
+    }
+
+    fun savedMode(context: Context): AnalysisMode =
+        AnalysisMode.entries.firstOrNull {
+            it.apiValue == context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("mode", null)
+        } ?: AnalysisMode.DIALOG
+
+    fun savedCamera(context: Context): CameraSource =
+        CameraSource.entries.firstOrNull {
+            it.apiValue == context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("camera", null)
+        } ?: CameraSource.PHONE
+
+    fun saveMode(context: Context, mode: AnalysisMode) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("mode", mode.apiValue).apply()
+    }
+
+    fun saveCamera(context: Context, camera: CameraSource) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("camera", camera.apiValue).apply()
+    }
+
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val saved = prefs.getString("notify", null)
         _notifyLevel.value = NotifyLevel.entries.firstOrNull { it.name == saved } ?: NotifyLevel.WARNINGS
         _audioEnabled.value = prefs.getBoolean("audio", false)
         _attractionEnabled.value = prefs.getBoolean("attraction", false)
+        _overlayEnabled.value = prefs.getBoolean("overlay", false)
     }
 
     fun setAudioEnabled(context: Context, on: Boolean) {

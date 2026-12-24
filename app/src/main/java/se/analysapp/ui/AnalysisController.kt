@@ -1,0 +1,120 @@
+package se.analysapp.ui
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import se.analysapp.BuildConfig
+import se.analysapp.data.ApiResult
+import se.analysapp.data.OkHttpPiApi
+import se.analysapp.data.PiApi
+import se.analysapp.data.PiStatus
+import se.analysapp.live.LiveMonitorService
+import se.analysapp.live.LiveRepository
+import se.analysapp.model.AnalysisMode
+import se.analysapp.model.CameraSource
+import se.analysapp.settings.AppSettings
+
+/** One process-wide state and one command queue for both the screen and overlay. */
+object AnalysisController {
+    val api: PiApi = OkHttpPiApi(BuildConfig.PI_BASE_URL)
+    internal val mutableState = MutableStateFlow(UiState())
+    val state = mutableState.asStateFlow()
+    val appVisible = MutableStateFlow(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lock = Mutex()
+    private var initialized = false
+
+    fun initialize(context: Context) {
+        if (initialized) return
+        initialized = true
+        AppSettings.load(context)
+        mutableState.update { it.copy(mode = AppSettings.savedMode(context), camera = AppSettings.savedCamera(context)) }
+    }
+
+    private fun applyStatus(st: PiStatus) {
+        mutableState.update { s ->
+            val running = st.running ?: s.running
+            val stoppedByPi = s.running && !running && st.lastError != null
+            s.copy(
+                connection = Connection.CONNECTED,
+                running = running,
+                mode = if (running) AnalysisMode.entries.firstOrNull { it.apiValue == st.mode } ?: s.mode else s.mode,
+                camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else s.camera,
+                detector = st.detector,
+                cloudEnabled = st.cloudEnabled,
+                cloudCallsToday = st.cloudCallsToday,
+                audioReceiving = st.audioReceiving,
+                asrReady = st.asrReady,
+                faceEnrolled = st.faceEnrolled,
+                voiceEnrolled = st.voiceEnrolled,
+                diarizationAvailable = st.diarizationAvailable,
+                message = if (stoppedByPi) st.lastError else s.message,
+                isError = if (stoppedByPi) true else s.isError,
+            )
+        }
+    }
+
+    suspend fun refresh() {
+        if (mutableState.value.busy || !lock.tryLock()) return
+        try {
+            when (val result = api.status()) {
+                is ApiResult.Ok -> applyStatus(result.value)
+                is ApiResult.Error -> mutableState.update { it.copy(connection = Connection.DISCONNECTED) }
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Called on the main thread. Verify actual Pi state before deciding which command to send. */
+    fun toggle(context: Context, fromActivity: Boolean) {
+        if (mutableState.value.busy) return
+        val app = context.applicationContext
+        mutableState.update { it.copy(busy = true, message = null, isError = false) }
+        // Start while the activity is visible so Android can grant microphone FGS access.
+        if (fromActivity && !LiveMonitorService.alive && !LiveMonitorService.start(app)) {
+            mutableState.update { it.copy(busy = false, message = "Kunde inte starta bakgrundstjänsten", isError = true) }
+            return
+        }
+        scope.launch {
+            lock.withLock {
+                try {
+                    val status = api.status()
+                    if (status !is ApiResult.Ok || status.value.running == null) {
+                        mutableState.update { it.copy(connection = Connection.DISCONNECTED,
+                            message = "Ingen säker kontakt med Pi:n", isError = true) }
+                        return@withLock
+                    }
+                    applyStatus(status.value)
+                    val s = mutableState.value
+                    val result = if (s.running) api.stop() else {
+                        LiveRepository.clearSession()
+                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value)
+                    }
+                    when (result) {
+                        is ApiResult.Ok -> mutableState.update { it.copy(
+                            running = !s.running, connection = Connection.CONNECTED,
+                            message = if (s.running) "Analysen stoppad" else "Startad: ${s.mode.label} · ${s.camera.label}",
+                            isError = false,
+                        ) }
+                        is ApiResult.Error -> mutableState.update { it.copy(message = result.message, isError = true) }
+                    }
+                    // If response was lost, verify status before the next button state is shown.
+                    when (val fresh = api.status()) {
+                        is ApiResult.Ok -> applyStatus(fresh.value)
+                        is ApiResult.Error -> mutableState.update { it.copy(connection = Connection.DISCONNECTED) }
+                    }
+                } finally {
+                    mutableState.update { it.copy(busy = false) }
+                }
+            }
+        }
+    }
+}

@@ -48,6 +48,8 @@ fun MainScreen(
     onAudio: (Boolean) -> Unit,
     attractionEnabled: Boolean,
     onAttraction: (Boolean) -> Unit,
+    overlayEnabled: Boolean,
+    onOverlay: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
     onForgetMe: () -> Unit,
 ) {
@@ -90,6 +92,26 @@ fun MainScreen(
             Section("Händelser") {
                 events.take(6).forEach { EventRow(it) }
             }
+        }
+
+        Section("Flytande knapp") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Card).padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Start/stopp över andra appar", color = Color.White, fontSize = 17.sp)
+                    Text(
+                        if (overlayEnabled) "På – visas när du lämnar Analysapp" else "Av",
+                        color = Muted, fontSize = 13.sp,
+                    )
+                }
+                Switch(checked = overlayEnabled, onCheckedChange = onOverlay)
+            }
+            Text("Tryck för start eller stopp, dra knappen för att flytta den. " +
+                "Använder valda kamera- och analysinställningar. Mikrofonen spelar inte in i vänteläget.",
+                color = Muted, fontSize = 13.sp)
         }
 
         Section("Ljud") {

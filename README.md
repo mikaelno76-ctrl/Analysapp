@@ -196,3 +196,15 @@ Reglaget för mikrofonen är fortfarande frivilligt. Använd med informerade del
   `speaker_max_guests`. Ingen tröskel är en kalibrerad sannolikhet.
 
 Både telefonens APK och Pi:ns kod behöver uppdateras.
+
+### Flytande analysknapp
+
+Aktivera **Flytande knapp** i Analysapp och ge Android-behörigheten **Visa över
+andra appar**. När Analysapp lämnas visas en liten flyttbar knapp: START,
+STOPP, VÄNTA eller PI ? (okänd kontakt). Tryck för att styra samma Pi-session;
+dra för att flytta knappen. Kamerakälla, analysläge och övriga inställningar
+hämtas från appen. Stäng av funktionen i Analysapp för att ta bort knappen.
+Vid vänteläge spelar mikrofonen inte in. Om ljud behöver aktiveras, gör det
+medan Analysapp är synlig, så att Android kan ge mikrofontjänsten behörighet.
+Denna ändring kräver endast uppdatering av Android-APK om Pi:n redan kör
+röstanalysgrenen. Använd knappen när du står still.
