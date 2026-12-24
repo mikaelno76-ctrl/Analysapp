@@ -33,6 +33,11 @@ class Utterance:
     wall: float = field(default_factory=time.time)
     speaker: str = "okänd"       # "jag" / "annan" / "okänd"
     speaker_score: float | None = None
+    generation: int = 0
+    speaker_key: str = "okänd"
+    speaker_status: str = "insufficient"
+    face_id: int | None = None
+    face_valence: float | None = None
     prosody: dict | None = None
     tone: dict | None = None
     text: str = ""               # sparas ALDRIG i loggar (bara analysen)
@@ -98,7 +103,13 @@ class ToneBaseline:
     def __init__(self):
         self.values: dict[str, deque] = {k: deque(maxlen=40) for k in self.KEYS}
 
-    def describe(self, p: dict) -> dict:
+    def describe(self, p: dict, personal_only: bool = False) -> dict:
+        if personal_only and len(self.values["energy_db"]) < 5:
+            for k in self.KEYS:
+                if p.get(k) is not None:
+                    self.values[k].append(p[k])
+            return {"arousal": 0.0, "label": "lär in baslinje", "z": {},
+                    "baseline_n": len(self.values["energy_db"])}
         z = {}
         for k in self.KEYS:
             v = p.get(k)
@@ -136,7 +147,11 @@ class AudioHub:
 
     def __init__(self, on_utterance, max_seconds: float = 15.0):
         self.on_utterance = on_utterance            # anropas i arbetstråden
-        self.max_samples = int(max_seconds * SR)
+        self.default_max_samples = int(max_seconds * SR)
+        self.max_samples = self.default_max_samples
+        self.pause_frames = 20
+        self._feed_lock = threading.Lock()
+        self.generation = 0
         self._buf = np.zeros(0, np.float32)
         self._noise: deque = deque(maxlen=200)       # ~6 s av ljudnivåer
         self._speech: list[np.ndarray] = []
@@ -155,14 +170,33 @@ class AudioHub:
 
     def feed(self, data: bytes) -> None:
         """Anropas för varje bit från appen (PCM16 little endian)."""
-        self.last_audio = time.monotonic()
-        x = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
-        self._buf = np.concatenate([self._buf, x])
-        while len(self._buf) >= FRAME:
-            frame, self._buf = self._buf[:FRAME], self._buf[FRAME:]
-            self._frame(frame)
+        with self._feed_lock:
+            self.last_audio = time.monotonic()
+            x = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+            self._buf = np.concatenate([self._buf, x])
+            while len(self._buf) >= FRAME:
+                frame, self._buf = self._buf[:FRAME], self._buf[FRAME:]
+                # Timestamp the end of each frame relative to the arriving audio chunk.
+                self._frame(frame, self.last_audio - len(self._buf) / SR)
 
-    def _frame(self, f: np.ndarray) -> None:
+    def reset_session(self, diarization: bool = False) -> int:
+        with self._feed_lock:
+            self.generation += 1
+            self.max_samples = min(self.default_max_samples, 8 * SR) if diarization else self.default_max_samples
+            self.pause_frames = 15 if diarization else 20
+            self._buf = np.zeros(0, np.float32)
+            self._speech, self._flags = [], []
+            self._noise.clear()
+            self.speaking, self._silence, self._voiced = False, 0, 0
+            self._speech_start = 0.0
+            while True:
+                try:
+                    self._jobs.get_nowait()
+                except queue.Empty:
+                    break
+            return self.generation
+
+    def _frame(self, f: np.ndarray, frame_end: float) -> None:
         db = float(20 * np.log10(np.sqrt(np.mean(f ** 2)) + 1e-6))
         self.level_db = db
         floor = float(np.percentile(self._noise, 20)) if len(self._noise) > 20 else -60.0
@@ -177,7 +211,7 @@ class AudioHub:
                 self.enroll_sink.append(f)
             self._silence = 0 if is_speech else self._silence + 1
             total = len(self._speech) * FRAME
-            if self._silence >= 20 or total >= self.max_samples:      # 0,6 s tystnad eller för långt
+            if self._silence >= self.pause_frames or total >= self.max_samples:  # pausa eller dela långt tal
                 self._finish()
         else:
             self._voiced = self._voiced + 1 if is_speech else 0
@@ -186,17 +220,20 @@ class AudioHub:
             self._speech, self._flags = self._speech[-10:], self._flags[-10:]   # behåll lite förljud
             if self._voiced >= 3:
                 self.speaking = True
-                self._speech_start = time.monotonic() - len(self._speech) * FRAME / SR
+                self._speech_start = frame_end - len(self._speech) * FRAME / SR
                 self._silence = 0
 
     def _finish(self) -> None:
-        pcm = np.concatenate(self._speech[:-max(self._silence - 5, 0)] or self._speech)
-        voiced_frames = [f for f, s in zip(self._speech, self._flags) if s]
+        trim = max(self._silence - 5, 0)
+        frames = self._speech[:-trim] if trim else self._speech
+        flags = self._flags[:len(frames)]
+        pcm = np.concatenate(frames)
+        voiced_frames = [f for f, flag in zip(frames, flags) if flag]
         self.speaking, self._speech, self._flags, self._voiced = False, [], [], 0
         if len(pcm) < 0.5 * SR:
             return
         u = Utterance(start=self._speech_start, end=self._speech_start + len(pcm) / SR, pcm=pcm,
-                      voiced=np.concatenate(voiced_frames) if voiced_frames else pcm)
+                      voiced=np.concatenate(voiced_frames) if voiced_frames else pcm, generation=self.generation)
         try:
             self._jobs.put_nowait(u)
         except queue.Full:

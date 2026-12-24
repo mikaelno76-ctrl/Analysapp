@@ -42,6 +42,7 @@ data class UiState(
     val asrReady: Boolean = false,
     val faceEnrolled: Boolean = false,
     val voiceEnrolled: Boolean = false,
+    val diarizationAvailable: Boolean? = null,
     val enroll: EnrollStatus? = null,
 )
 
@@ -99,6 +100,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         asrReady = st.asrReady,
                         faceEnrolled = st.faceEnrolled,
                         voiceEnrolled = st.voiceEnrolled,
+                        diarizationAvailable = st.diarizationAvailable,
                         message = if (stoppedByPi) st.lastError else s.message,
                         isError = if (stoppedByPi) true else s.isError,
                     )

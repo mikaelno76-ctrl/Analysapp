@@ -121,6 +121,33 @@ def summarize_log(path: Path) -> str | None:
         tones = Counter(r.get("tone") for r in speech if r.get("tone"))
         out.append(f"Tal: {len(speech)} yttranden. Tonläge: " +
                    ", ".join(f"{k} {v}" for k, v in tones.most_common(4)) + ".")
+    speakers = stop.get("speakers") or []
+    if not speakers and any(r.get("speaker_id") for r in speech):
+        # Recovery for interrupted sessions without a stop row: no unverified face links.
+        by_voice = defaultdict(lambda: {"seconds": 0.0, "utterances": 0})
+        for row in speech:
+            key = row.get("speaker_id")
+            if not key:
+                continue
+            v = by_voice[key]
+            v["label"] = row.get("speaker_label", key)
+            v["seconds"] += row.get("voiced_seconds", row.get("duration")) or 0
+            v["utterances"] += 1
+        total = sum(v["seconds"] for v in by_voice.values())
+        speakers = [{**v, "share": v["seconds"] / total if total else 0} for v in by_voice.values()]
+    if speakers:
+        out.append("Röster under sessionen (uppskattad analyserad taltid):")
+        for voice in speakers:
+            who = voice.get("label", "Okänd talare")
+            face = voice.get("face_id")
+            if face is not None and face != 0:
+                who += f" · kopplad till Person {face} (uppskattning)"
+            if voice.get("observations") == 1:
+                who += " · preliminär röstprofil"
+            out.append(f"  {who}: {voice.get('seconds', 0):.1f} s ({voice.get('share', 0):.0%}), "
+                       f"{voice.get('utterances', 0)} yttranden.")
+        out.append("Okända/blandade röster redovisas separat. Taltid avser analyserade ljudavsnitt, "
+                   "inte exakt taltid; överlappande tal kan inte särskiljas säkert.")
     if stop.get("talk_share") is not None:
         out.append(f"Din andel av taltiden: {stop['talk_share']:.0%}.")
     for pid, rel in (stop.get("relations") or {}).items():
@@ -152,7 +179,16 @@ class ReportWriter:
             if self.cfg.report_cloud:
                 # Experimentdelen skrivs lokalt och skickas aldrig som extra underlag.
                 cloud_digest = digest.split("\n" + EXPERIMENT_HEADING, 1)[0]
-                text = self.cloud.write_text(PROMPT + cloud_digest[:6000], max_tokens=600)
+                cloud_lines = []
+                in_voice_section = False
+                for line in cloud_digest.splitlines():
+                    if line.startswith("Röster under sessionen"):
+                        in_voice_section = True
+                    elif in_voice_section and line.startswith("Okända/blandade röster"):
+                        in_voice_section = False
+                    elif not in_voice_section:
+                        cloud_lines.append(line)
+                text = self.cloud.write_text(PROMPT + "\n".join(cloud_lines)[:6000], max_tokens=600)
             body = (text.strip() + "\n\n----- Underlag -----\n" + digest) if text else digest
             out = log_path.with_suffix(".rapport.txt")
             out.write_text(body + "\n", encoding="utf-8-sig")

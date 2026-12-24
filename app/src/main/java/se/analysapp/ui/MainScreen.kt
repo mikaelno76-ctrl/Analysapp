@@ -116,7 +116,13 @@ fun MainScreen(
                 }
                 Switch(checked = audioEnabled, onCheckedChange = onAudio)
             }
-            Text("Ord och tonläge analyseras på Pi:n. Hela meningar sparas inte.", color = Muted, fontSize = 13.sp)
+            Text("Pi:n försöker skilja röster åt lokalt i individuella lägen. Tillfälliga röstprofiler " +
+                "raderas när sessionen avslutas. Använd med informerade deltagare. Hela meningar sparas inte.",
+                color = Muted, fontSize = 13.sp)
+            if (audioEnabled && state.diarizationAvailable == false) {
+                Text("Röstseparering är inte tillgänglig på Pi:n; kontrollera röstmodellen eller konfigurationen.",
+                    color = Amber, fontSize = 13.sp)
+            }
         }
 
         Section("Experimentellt") {
@@ -288,6 +294,7 @@ private fun LivePanel(a: LiveAnalysis) {
                 color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold,
             )
             Text("${a.peopleCount} värmekällor · ${a.heatTrend ?: "stabil"}", color = Muted, fontSize = 14.sp)
+            AudioRows(a)
             return@Column
         }
 
@@ -297,6 +304,7 @@ private fun LivePanel(a: LiveAnalysis) {
                 if (a.peopleCount == 0) "Inga ansikten i bild" else "${a.peopleCount} i bild – läser av…",
                 color = Muted, fontSize = 16.sp,
             )
+            AudioRows(a)
             return@Column
         }
         Row(verticalAlignment = Alignment.Bottom) {
@@ -315,13 +323,35 @@ private fun LivePanel(a: LiveAnalysis) {
             "Stämning ${signed(g.valence)} · ${trendArrow(g.trend)} ${g.trend} · ${a.peopleCount} pers.",
             color = Color.White, fontSize = 14.sp,
         )
-        a.me?.let { MeRow(it, a.talkShare) }
-        a.speech?.takeIf { it.ageSeconds < 60 }?.let { SpeechRow(it) }
+        AudioRows(a)
         val others = a.persons.filter { !it.isMe }
         if (others.isNotEmpty()) {
             HorizontalDivider(color = Color(0xFF2A2F37))
             others.forEach { PersonRow(it) }
         }
+    }
+}
+
+@Composable
+private fun AudioRows(a: LiveAnalysis) {
+    a.me?.let { MeRow(it, a.talkShare) }
+    a.speech?.takeIf { it.ageSeconds < 60 }?.let { SpeechRow(it) }
+    if (a.speakers.isNotEmpty()) {
+        HorizontalDivider(color = Color(0xFF2A2F37))
+        Text("Röster · uppskattad taltid", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        a.speakers.forEach { sp ->
+            val linked = sp.faceId?.takeIf { it != 0 }?.let { " · Person $it" } ?: ""
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(sp.label + linked, color = Color.White, modifier = Modifier.weight(1f), fontSize = 15.sp)
+                Text("${pct(sp.share)} · ${sp.seconds.toInt()} s", color = Color.White, fontSize = 13.sp)
+            }
+            LinearProgressIndicator(progress = { sp.share.toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(), color = Accent)
+            val preliminary = if (sp.observations == 1) " · preliminär profil" else ""
+            Text("${sp.utterances} yttranden · ${sp.tone}$preliminary", color = Muted, fontSize = 12.sp)
+        }
+        Text("Okända och blandade röster visas separat. Samtidigt tal kan inte separeras säkert.",
+            color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -347,11 +377,15 @@ private fun MeRow(me: se.analysapp.live.Me, talkShare: Double?) {
 
 @Composable
 private fun SpeechRow(sp: se.analysapp.live.Speech) {
-    val who = when (sp.speaker) { "jag" -> "Du"; "annan" -> "Annan"; else -> "Någon" }
+    val who = sp.speakerLabel ?: when (sp.speaker) { "jag" -> "Du"; "annan" -> "Annan"; else -> "Någon" }
+    val link = sp.faceId?.takeIf { it != 0 }?.let { " · Person $it" } ?: ""
     val mood = sp.valence?.let { if (it > 0.2) "positivt" else if (it < -0.2) "negativt" else "neutralt" }
     Text(
         buildString {
-            append("Senast: $who · ${sp.tone}")
+            append("Senast: $who$link · ${sp.tone}")
+            if (sp.speakerStatus == "new") append(" · preliminär")
+            if (sp.speakerStatus == "mixed") append(" · möjligt talarbyte")
+            if (sp.speakerStatus == "ambiguous") append(" · osäker röst")
             mood?.let { append(" · $it") }
             if (sp.irony == true) append(" · ironiskt")
             else if (sp.mismatch) append(" · ord och ton går isär")

@@ -38,6 +38,7 @@ class OkHttpPiApi(
             asrReady = json?.optJSONObject("asr")?.optBoolean("ready") ?: false,
             faceEnrolled = json?.optJSONObject("profile")?.optBoolean("face") ?: false,
             voiceEnrolled = json?.optJSONObject("profile")?.optBoolean("voice") ?: false,
+            diarizationAvailable = json?.optJSONObject("diarization")?.optBooleanOrNull("available"),
             raw = body,
         )
     }

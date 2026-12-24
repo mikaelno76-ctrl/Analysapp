@@ -70,6 +70,11 @@ class Config:
     sface_onnx: str = "face_recognition_sface_2021dec.onnx"
     face_match_threshold: float = 0.40     # högre = strängare "det här är jag"
     voice_match_threshold: float = 0.55
+    speaker_diarization: bool = True   # tillfälliga gästprofiler under samtalet
+    speaker_match_threshold: float = 0.62
+    speaker_new_below: float = 0.40
+    speaker_match_margin: float = 0.10
+    speaker_max_guests: int = 6
     person_match_threshold: float = 0.45   # samma okända person igen under sessionen
 
     # --- Moln-AI (andra åsikt när Pi:n är osäker) ---

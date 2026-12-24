@@ -5,6 +5,10 @@
   "thermal_cam_device": "auto",
   "phone_camera_facing": "front",
 
+  "_roster": "Tillfälliga gästprofiler under sessionen; avaktivera vid behov.",
+  "speaker_diarization": true,
+  "speaker_max_guests": 6,
+
   "_moln": "Leverantörer provas i ordning. Byt modell om en version försvinner.",
   "cloud_enabled": true,
   "cloud_providers": ["anthropic", "gemini", "openai"],

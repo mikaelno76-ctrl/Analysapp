@@ -16,6 +16,7 @@ data class PiStatus(
     val asrReady: Boolean = false,
     val faceEnrolled: Boolean = false,
     val voiceEnrolled: Boolean = false,
+    val diarizationAvailable: Boolean? = null,
     val raw: String = "",
 )
 

@@ -84,7 +84,7 @@ class Engine:
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.alerts.reset()
         self.cloud.reset_session()
-        self.persona.start_session()
+        self.persona.start_session(individuals=MODES[mode_key].report_individuals)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
@@ -158,6 +158,7 @@ class Engine:
                     continue
                 if camera.is_thermal:
                     result, drawn = self._analyze_thermal(frame, thermal_history)
+                    result.update(self.persona.audio_snapshot(time.monotonic()))
                 else:
                     frame = orient.apply(frame, self.detector, time.monotonic())
                     result, drawn = self._analyze_faces(frame, mode, tracker, group_history)
@@ -232,6 +233,7 @@ class Engine:
         self._apply_cloud(tracker.tracks)
         self._ask_cloud(frame, visible, now)
         self.persona.process_faces(frame, now, visible)
+        self.persona.observe_mouths(frame, now, visible)
 
         persons, all_probs, my_probs = [], [], []
         for t in sorted(visible, key=lambda t: (not t.is_me, t.face.box[0])):   # du först, sen vänster→höger
@@ -270,7 +272,6 @@ class Engine:
 
         self.alerts.on_faces(now, visible, group, len(visible))
         extra = self.persona.after_faces(now, visible, persons)
-        self.persona.tick_speech_age()
         result = {
             "kind": "faces",
             "people_count": len(visible),

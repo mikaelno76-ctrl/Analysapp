@@ -9,13 +9,15 @@ import threading
 import time
 
 import numpy as np
+import cv2
 
 from .audio import SR, AudioHub, ToneBaseline, Utterance, prosody
 from .cloud import CloudAdvisor
 from .config import Config
+from .diarization import FaceActivity, SpeakerRegistry
 from .emotion import VALENCE, summarize
 from .events import EventBus
-from .identity import (Profile, SessionPeople, create_face_embedder, create_voice_embedder)
+from .identity import (Profile, SessionPeople, align_112, create_face_embedder, create_voice_embedder)
 from .recorder import SessionRecorder
 from .relation import RelationTracker
 from .speech import Transcriber, analyze_text
@@ -35,6 +37,13 @@ class Persona:
         self.voice_embedder = create_voice_embedder(cfg)
         self.transcriber = (Transcriber(cfg.asr_model, cfg.asr_compute_type, cfg.asr_threads, cfg.asr_language)
                             if cfg.audio_enabled else None)
+        self._session_lock = threading.RLock()
+        self.generation = 0
+        self.diarization = False
+        self.speakers = self._new_speakers()
+        self.face_activity = FaceActivity()
+        self._patches = {}
+        self._last_mouth_sample = -1e9
         self.audio = AudioHub(self._on_utterance)
         self.relations = RelationTracker(events.emit)
         self.people = SessionPeople(cfg.person_match_threshold)
@@ -55,18 +64,47 @@ class Persona:
 
     # ------------------------------------------------------------ session
 
-    def start_session(self) -> None:
-        self.relations.reset()
-        self.people = SessionPeople(self.cfg.person_match_threshold)
-        self.last_speech = None
-        self.me_face_valence, self.me_face_summary = None, None
-        self.active = True
+    def _new_speakers(self):
+        return SpeakerRegistry(self.cfg.speaker_match_threshold, self.cfg.speaker_new_below,
+                               self.cfg.speaker_match_margin, self.cfg.speaker_max_guests)
+
+    def start_session(self, individuals: bool = True) -> None:
+        with self._session_lock:
+            self.active = False
+            self.diarization = bool(individuals and self.cfg.speaker_diarization and self.voice_embedder)
+            self.generation = self.audio.reset_session(self.diarization)
+            self.speakers = self._new_speakers()
+            self.face_activity = FaceActivity()
+            self._patches.clear()
+            self._last_mouth_sample = -1e9
+            self.tone = {"jag": ToneBaseline(), "annan": ToneBaseline(), "okänd": ToneBaseline()}
+            self._rel_cache = (0.0, {})
+            self._last_tone_alert = -1e9
+            self.relations.reset()
+            self.people = SessionPeople(self.cfg.person_match_threshold)
+            self.last_speech = None
+            self.me_face_valence, self.me_face_summary = None, None
+            self.me_face_seen = -1e9
+            self.active = True
 
     def stop_session(self) -> dict:
-        self.active = False
-        if self.enroll["collecting"] == "face":
-            self.enroll.update(collecting=None, message="Avbrutet – analysen stoppades")
-        return self.relations.session_summary()
+        with self._session_lock:
+            self.active = False
+            self.generation = self.audio.reset_session()
+            if self.enroll["collecting"] == "face":
+                self.enroll.update(collecting=None, message="Avbrutet – analysen stoppades")
+            summary = self.relations.session_summary()
+            if self.diarization:
+                summary["speakers"] = self.speakers.summary()
+            # Guest voice vectors and visual history never survive the session.
+            self.speakers = self._new_speakers()
+            self.face_activity = FaceActivity()
+            self._patches.clear()
+            self.people = SessionPeople(self.cfg.person_match_threshold)
+            self.tone.clear()
+            self.last_speech = None
+            self.diarization = False
+            return summary
 
     # ------------------------------------------------------- bild (krok)
 
@@ -83,7 +121,6 @@ class Persona:
             if now - t.emb_at < 2.0 or budget == 0:
                 continue
             if t.face.size < 40:
-                t.identity = t.identity or t.id
                 continue
             emb = self.face_embedder.embed(frame, t.face)
             budget -= 1
@@ -104,6 +141,55 @@ class Persona:
                 if t is not best:
                     t.is_me = False
                     t.identity = t.identity or t.id
+
+    def observe_mouths(self, frame, now, visible):
+        if not self.diarization or not self.face_embedder or not self.audio.status()["receiving"] or now - self._last_mouth_sample < 0.12:
+            return
+        self._last_mouth_sample = now
+        samples = {}
+        patches = {}
+        # Ignore unstable/unaligned faces. Comparing with the upper face limits
+        # motion from head movement and camera jitter.
+        for t in sorted(visible, key=lambda x: -x.face.size)[:6]:
+            if t.hits < 5 or t.face.size < 60 or t.face.landmarks is None:
+                continue
+            if not t.is_me and t.identity is None:
+                continue
+            pid = 0 if t.is_me else t.identity
+            img = align_112(frame, t.face)
+            if img is None:
+                continue
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            patch = cv2.resize(gray, (48, 48)).astype(np.float32) / 255.0
+            if pid in patches:
+                samples.pop(pid, None)
+                continue
+            patches[pid] = (now, patch, t.id)
+            old = self._patches.get(pid)
+            if old is None or now - old[0] > 0.4 or old[2] != t.id:
+                continue
+            delta = np.abs(patch - old[1])
+            mouth = float(np.mean(delta[33:44, 13:35]))
+            upper = float(np.mean(delta[15:30, 13:35]))
+            motion = max(0.0, mouth - upper)
+            ep = t.effective_probs()
+            valence = float(ep @ VALENCE) if ep is not None and float(ep.max()) >= self.cfg.uncertain_below else None
+            samples[pid] = (motion, valence)
+        with self._session_lock:
+            if self.active and self.diarization:
+                self._patches = patches
+                self.face_activity.add(now, samples)
+
+    def audio_snapshot(self, now):
+        with self._session_lock:
+            self.tick_speech_age()
+            if now - self._rel_cache[0] > 1:
+                self._rel_cache = (now, self.relations.summary(now))
+            rel = self._rel_cache[1]
+            return {"me": self._me_block(now),
+                    "speech": dict(self.last_speech) if self.last_speech else None,
+                    "talk": {"share": rel.get("talk_share"), "seconds": rel.get("talk_seconds"),
+                             "speakers": self.speakers.summary() if self.diarization else []}}
 
     def after_faces(self, now: float, visible: list[Track], persons: list[dict]) -> dict:
         me_val, others = None, {}
@@ -130,11 +216,7 @@ class Persona:
             r = rel.get("people", {}).get(p.get("id"))
             if r:
                 p["relation"] = r
-        return {
-            "me": self._me_block(now),
-            "speech": self.last_speech,
-            "talk": {"share": rel.get("talk_share"), "seconds": rel.get("talk_seconds")},
-        }
+        return self.audio_snapshot(now)
 
     def label(self, t: Track) -> tuple[int, str]:
         if t.is_me:
@@ -151,17 +233,46 @@ class Persona:
             "enrolled": {"face": bool(self.profile.face), "voice": bool(self.profile.voice)},
             "face": self.me_face_summary if face_visible else None,
             "voice": voice,
-            "speaking": self.audio.speaking and (self.last_speech or {}).get("speaker") == "jag",
+            "speaking": not self.diarization and self.audio.speaking and (self.last_speech or {}).get("speaker") == "jag",
         }
 
     # ----------------------------------------------------- ljud (arbetstråd)
 
     def _on_utterance(self, u: Utterance) -> None:
-        if self.enroll["collecting"] == "voice" or not self.active:
-            return
+        with self._session_lock:
+            if self.enroll["collecting"] == "voice" or not self.active or u.generation != self.generation:
+                return
+            diarization = self.diarization
         u.prosody = prosody(u.pcm)
-        u.speaker, u.speaker_score = self._who(u)
-        u.tone = self.tone[u.speaker].describe(u.prosody)
+        pcm = u.voiced if u.voiced is not None else u.pcm
+        emb = self.voice_embedder.embed(pcm) if self.voice_embedder and len(pcm) >= SR * (1.2 if diarization else 0.8) else None
+        # Long VAD chunks can contain more than one speaker if people switch
+        # without silence. Reject the label when first/last windows disagree strongly.
+        mixed = False
+        if diarization and emb is not None and len(pcm) >= 5 * SR:
+            a = self.voice_embedder.embed(pcm[:2 * SR])
+            b = self.voice_embedder.embed(pcm[-2 * SR:])
+            if a is not None and b is not None and len(a) == len(b):
+                mixed = float(np.dot(a, b)) < 0.28
+        with self._session_lock:
+            if not self.active or u.generation != self.generation:
+                return
+            u.speaker, u.speaker_score = self._who(u, emb, mixed)
+            personal = self.diarization and u.speaker_key != "okänd"
+            if self.diarization and u.speaker_key == "okänd":
+                u.tone = {"label": "okänd talare", "arousal": 0.0, "baseline_n": 0}
+            else:
+                tone_key = u.speaker_key if personal else u.speaker
+                u.tone = self.tone.setdefault(tone_key, ToneBaseline()).describe(u.prosody, personal_only=personal)
+            if self.diarization and u.speaker_key != "okänd" and u.speaker_status == "matched":
+                candidate = self.face_activity.match(u.start, u.end)
+                if u.speaker_key == "jag":
+                    u.face_id = 0 if candidate == 0 else None
+                else:
+                    linked = self.speakers.link(u.speaker_key, candidate)
+                    u.face_id = linked if candidate is None or candidate == linked else None
+                if u.face_id is not None and u.face_id == candidate:
+                    u.face_valence = self.face_activity.valence(u.face_id, u.start, u.end)
         if self.transcriber:
             self.transcriber.retry_if_needed()
         if self.transcriber and self.transcriber.ready:
@@ -169,15 +280,23 @@ class Persona:
             u.text = self.transcriber.transcribe(u.pcm)
             log.debug("Tal till text %.1f s för %.1f s ljud", time.monotonic() - t0, u.duration)
         u.text_analysis = analyze_text(u.text) if u.text else None
-        self._interpret(u)
+        with self._session_lock:
+            if self.active and u.generation == self.generation:
+                self._interpret(u)
 
-    def _who(self, u: Utterance) -> tuple[str, float | None]:
-        if not self.voice_embedder or not self.profile.voice:
+    def _who(self, u, emb, mixed=False) -> tuple[str, float | None]:
+        if mixed:
+            u.speaker_status = "mixed"
             return "okänd", None
-        emb = self.voice_embedder.embed(u.voiced if u.voiced is not None else u.pcm)
         if emb is None:
             return "okänd", None
         score = self.profile.voice_score(emb, self.voice_embedder.name)
+        if self.diarization:
+            u.speaker_key, score, u.speaker_status = self.speakers.identify(
+                emb, score, self.cfg.voice_match_threshold)
+            if u.speaker_key == "jag":
+                return "jag", score
+            return ("annan" if u.speaker_key.startswith("voice_") else "okänd"), score
         if score is None:
             return "okänd", None
         return ("jag" if score >= self.cfg.voice_match_threshold else "annan"), round(score, 2)
@@ -185,8 +304,9 @@ class Persona:
     def _interpret(self, u: Utterance) -> None:
         now = time.monotonic()
         ta = u.text_analysis or {}
-        # Ansiktet som hör till talaren: ditt om det är du som pratar och syns.
-        face_v = self.me_face_valence if (u.speaker == "jag" and now - self.me_face_seen < 3) else None
+        # Använd endast tidsmässigt underbyggd ansiktsvalens i det nya läget.
+        face_v = (u.face_valence if self.diarization else
+                  self.me_face_valence if (u.speaker == "jag" and now - self.me_face_seen < 3) else None)
         parts, weights = [], []
         if ta.get("hits"):
             parts.append(ta["sentiment"])
@@ -210,10 +330,17 @@ class Persona:
             "mismatch": mismatch, "irony": None, "cloud": None,
             "wall": round(u.wall, 1), "age_s": 0,
         }
+        if self.diarization:
+            info.update(speaker_id=u.speaker_key, speaker_label=self.speakers.label(u.speaker_key),
+                        speaker_status=u.speaker_status, face_id=u.face_id,
+                        tone_baseline_n=u.tone.get("baseline_n"))
+            voiced_seconds = len(u.voiced) / SR if u.voiced is not None else u.duration
+            info["voiced_seconds"] = round(voiced_seconds, 2)
+            self.speakers.record(u.speaker_key, voiced_seconds, u.tone["label"])
         self.last_speech = info
         self.relations.on_utterance(u.speaker, u.start, u.end)
         if u.speaker == "jag" and valence is not None and now - self.me_face_seen > 3:
-            self.relations.my_voice_valence(now, valence)
+            self.relations.my_voice_valence(u.end, valence)
         self._record(info)
 
         if mismatch:
@@ -227,15 +354,23 @@ class Persona:
 
         # Moln bara vid behov: osäker text av rimlig längd, eller ord och ton i konflikt.
         uncertain = ta.get("words", 0) >= 5 and (ta.get("hits", 0) == 0 or ta.get("confidence", 0) < 0.3)
-        if u.text and (mismatch or uncertain):
+        # Do not introduce a new cloud trigger or send linked guest-face information.
+        cloud_face_v = face_v if u.speaker == "jag" else None
+        cloud_mismatch = bool(ta.get("hits") and ta["sentiment"] > 0.3 and
+                              ((cloud_face_v is not None and cloud_face_v < -0.2) or tense))
+        if u.text and (cloud_mismatch or uncertain):
             ask = {"text": u.text, "speaker": "the user" if u.speaker == "jag" else "another person",
                    "tone": u.tone["label"].replace("/", " or "),
-                   "face": f"valence {face_v:+.2f}" if face_v is not None else "not visible"}
-            self.cloud.maybe_ask_text(ask, lambda r, i=info: self._cloud_text(i, r))
+                   "face": f"valence {cloud_face_v:+.2f}" if cloud_face_v is not None else "not visible"}
+            self.cloud.maybe_ask_text(ask, lambda r, i=info, gen=u.generation: self._cloud_text(i, r, gen))
 
-    def _cloud_text(self, info: dict, r: dict | None) -> None:
-        if not r:
-            return
+    def _cloud_text(self, info: dict, r: dict | None, gen: int) -> None:
+        with self._session_lock:
+            if not r or not self.active or gen != self.generation:
+                return
+            self._apply_cloud_text(info, r)
+
+    def _apply_cloud_text(self, info, r):
         info["cloud"] = {"sentiment": r["s"], "emotion": r["e"], "provider": r["provider"]}
         info["irony"] = r["i"]
         info["valence"] = round(0.4 * (info["valence"] or 0) + 0.6 * r["s"], 2)
@@ -327,7 +462,9 @@ class Persona:
     def status(self) -> dict:
         return {"audio": self.audio.status(),
                 "asr": self.transcriber.status() if self.transcriber else {"ready": False, "disabled": True},
-                "profile": {"face": bool(self.profile.face), "voice": bool(self.profile.voice)}}
+                "profile": {"face": bool(self.profile.face), "voice": bool(self.profile.voice)},
+                "diarization": {"available": bool(self.voice_embedder and self.cfg.speaker_diarization),
+                                "active": self.diarization}}
 
     def tick_speech_age(self) -> None:
         if self.last_speech:

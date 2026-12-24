@@ -165,3 +165,34 @@ Indexet är inte en sannolikhet för romantisk attraktion eller samtycke.
 Vikterna är inte vetenskapligt validerade. Spegling och reaktioner finns sedan
 tidigare separat i rapporten och ingår inte i indexet. Informera deltagarna
 och använd endast med deras godkännande.
+
+### Fördjupad röstanalys (experimentell)
+
+När mikrofonen är på i Dialog eller Möte kan den befintliga lokala
+WeSpeaker-modellen skilja flera anonyma röster (högst sex gästprofiler plus
+din egen inlärda profil). Profiler skapas endast i arbetsminnet och nollställs
+vid sessionens slut. Ingen extern identifiering och inga gästvektorer i loggen.
+Reglaget för mikrofonen är fortfarande frivilligt. Använd med informerade deltagare.
+
+* Röst-ID är sessionslokalt och oberoende av bild; appen visar även röster när
+  kameran inte hittar ansikten. Varje säker röst har egen tonbaslinje (fem
+  yttranden för inlärning).
+* Osäkra, korta eller eventuellt blandade yttranden får okänd talare. Modellen
+  delar huvudsakligen upp samtalet vid pauser (cirka 0,45 s) och begränsar långa
+  avsnitt till åtta sekunder; långvarigt överlappande tal kan
+  inte särskiljas säkert med en monomikrofon.
+* Ansiktskoppling är en försiktig heuristik: tidsmässig munrörelse jämförs med
+  övriga synliga ansikten; upprepad tydlig samstämmighet krävs. En koppling
+  kan vara fel och tas bort vid upprepad konflikt. Kameran behöver se munnen.
+  Ansiktsvalens används bara när matchningen stöds för aktuellt yttrande.
+* Appen och lokala rapporten visar antal yttranden och uppskattad analyserad
+  taltid per röst, inklusive okända. Inga nya molnmodeller eller API-anrop
+  behövs. De extra röstprofilsuppgifterna skickas inte till rapportmolnet.
+* Utgå från läget **Möte** för tre–fyra synliga personer (Dialog följer
+  högst två ansikten). Publikläget behåller sin gruppanalys.
+* Stäng av separat identifiering i Pi:ns config.json med
+  `"speaker_diarization": false`. Justerbara experimenttrösklar:
+  `speaker_match_threshold`, `speaker_new_below`, `speaker_match_margin`,
+  `speaker_max_guests`. Ingen tröskel är en kalibrerad sannolikhet.
+
+Både telefonens APK och Pi:ns kod behöver uppdateras.

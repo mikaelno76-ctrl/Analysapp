@@ -45,6 +45,20 @@ data class Speech(
     val irony: Boolean?,
     val cloudUsed: Boolean,
     val ageSeconds: Int,
+    val speakerLabel: String? = null,
+    val speakerStatus: String? = null,
+    val faceId: Int? = null,
+)
+
+data class SpeakerStats(
+    val id: String,
+    val label: String,
+    val seconds: Double,
+    val share: Double,
+    val utterances: Int,
+    val tone: String,
+    val faceId: Int?,
+    val observations: Int,
 )
 
 /** Du själv: ansikte (om du syns) och röst. */
@@ -71,6 +85,7 @@ data class LiveAnalysis(
     val me: Me? = null,
     val speech: Speech? = null,
     val talkShare: Double? = null,
+    val speakers: List<SpeakerStats> = emptyList(),
 )
 
 /** En händelse ({"type":"event"}) – blir avisering i telefonen. */
@@ -169,9 +184,25 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
                 irony = if (sp.isNull("irony") || !sp.has("irony")) null else sp.optBoolean("irony"),
                 cloudUsed = sp.has("cloud") && !sp.isNull("cloud"),
                 ageSeconds = sp.optInt("age_s"),
+                speakerLabel = sp.str("speaker_label"),
+                speakerStatus = sp.str("speaker_status"),
+                faceId = sp.takeIf { it.has("face_id") && !it.isNull("face_id") }?.optInt("face_id"),
             )
         },
         talkShare = o.optJSONObject("talk")?.dbl("share"),
+        speakers = buildList {
+            val a = o.optJSONObject("talk")?.optJSONArray("speakers")
+            if (a != null) for (i in 0 until a.length()) {
+                val sp = a.optJSONObject(i) ?: continue
+                add(SpeakerStats(
+                    id = sp.str("id") ?: continue, label = sp.str("label") ?: "Okänd talare",
+                    seconds = sp.dbl("seconds") ?: 0.0, share = sp.dbl("share") ?: 0.0,
+                    utterances = sp.optInt("utterances"), tone = sp.str("tone") ?: "",
+                    faceId = sp.takeIf { it.has("face_id") && !it.isNull("face_id") }?.optInt("face_id"),
+                    observations = sp.optInt("observations"),
+                ))
+            }
+        },
     )
 }
 
