@@ -92,7 +92,7 @@ class ConversationTest(unittest.TestCase):
         tags["6"] = tag(6, "boundary", "playful")
         text = "\n".join(section(turns, {"tags": tags}, True))
         for word in ("Början", "Mitten", "Slutet", "båda riktningarna", "Avböjanden",
-                     "lekfullt + röst lugn + ansiktsvalens positiv"):
+                     "avböjande eller gräns · lekfullt · röstläge lugn · ansiktsvalens positiv"):
             self.assertIn(word, text)
         self.assertNotIn("Inbjudningar", text)
         for t in turns:
@@ -101,6 +101,15 @@ class ConversationTest(unittest.TestCase):
         self.assertNotIn("båda riktningarna", text)
         self.assertNotIn("ansiktsvalens", text)
         self.assertNotIn("Samtalsintresse", "\n".join(section(turns, {"tags": tags}, False)))
+
+    def test_change_in_language_requires_same_voice_and_repeated_observations(self):
+        turns = [speech(i) for i in range(1, 13)]
+        tags = {str(i): tag(i, style=("formal", "warm", "playful")[(i-1)//4]) for i in range(1, 13)}
+        text = "\n".join(section(turns, {"tags": tags}, False))
+        self.assertIn("formellt i början, varmt i mitten och lekfullt i slutet", text)
+        for t in turns[-4:]:
+            t.update(speaker_status="ambiguous")
+        self.assertNotIn("vanligaste språkbruket", "\n".join(section(turns, {"tags": tags}, False)))
 
     def test_short_session_and_failed_call(self):
         c = Conversation(self.cloud)

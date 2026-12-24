@@ -158,32 +158,53 @@ def exchanges(rows, by_id):
     return counts
 
 
+def dominant_styles(batch):
+    """Compare only repeated, majority styles within the same matched voice."""
+    voices = {}
+    for r, tag in batch:
+        if r.get("speaker_status") == "matched":
+            voices.setdefault(r["speaker_label"], Counter())[tag["style"]] += 1
+    result = {}
+    for label, counts in voices.items():
+        style, n = counts.most_common(1)[0]
+        if style != "unclear" and n >= 2 and n * 2 > sum(counts.values()):
+            result[label] = STYLES[style]
+    return result
+
+
 def describe(rows, by_id, interest):
     moves = Counter(MOVES[t["move"]] for _, t in rows if t["move"] != "other")
     styles = Counter(STYLES[t["style"]] for _, t in rows if t["style"] != "unclear")
+
     def common(counts):
         return ", ".join(f"{key} ({n})" for key, n in counts.most_common(3))
-    parts = [common(moves) or "oklar samtalsfunktion", common(styles) or "oklar stil"]
+
+    parts = ["  Repliker – " + (common(moves) or "oklar samtalsfunktion"),
+             "  Språkbruk – " + (common(styles) or "oklar stil")]
     # Keep local measurements paired with the specific utterance, never a nearby face.
     pairs = Counter()
     for r, tag in rows:
-        tone = r.get("tone") if (r.get("tone_baseline_n") or 0) >= 5 and r.get("tone") != "lär in baslinje" else None
+        if r.get("speaker_status") != "matched":
+            continue
+        tone = r.get("tone") if (r.get("tone_baseline_n") or 0) >= 5 else None
         face = r.get("linked_valence")
-        if face is not None and not math.isfinite(face):
-            face = None
-        if r.get("speaker_status") == "matched" and (tone or face is not None):
-            expression = ("positiv" if face > .2 else "negativ" if face < -.2 else "neutral") if face is not None else None
-            pairs[r["speaker_label"] + " · " + " + ".join(filter(None, [
-                                            STYLES[tag["style"]], "röst " + tone if tone else None,
-                                            "ansiktsvalens " + expression if expression else None]))] += 1
-    if pairs:
-        parts.append("Samtidigt " + common(pairs))
+        signals = []
+        if tone and tone != "lär in baslinje":
+            signals.append("röstläge " + tone)
+        if face is not None and math.isfinite(face):
+            expression = "positiv" if face > .2 else "negativ" if face < -.2 else "neutral"
+            signals.append("ansiktsvalens " + expression)
+        if signals:
+            detail = " · ".join([r["speaker_label"], MOVES[tag["move"]], STYLES[tag["style"]], *signals])
+            pairs[detail] += 1
+    for detail, n in pairs.most_common(3):
+        parts.append(f"  {detail} ({n})")
     if interest:
         directions = exchanges(rows, by_id)
         if directions:
-            parts.append("Personliga följdfrågor/återkopplingar " +
+            parts.append("  Personliga följdfrågor och återkopplingar – " +
                          ", ".join(f"{a} → {b} ({n})" for (a, b), n in directions.most_common(4)))
-    return ". ".join(parts) + "."
+    return "\n".join(parts)
 
 
 def section(speech, result, interest):
@@ -197,15 +218,24 @@ def section(speech, result, interest):
         return out + ["För lite underlag eller inget användbart AI-svar."]
     span = rows[-1]["elapsed"] - rows[0]["elapsed"]
     if len(covered) < 6 or span < 30:
-        out.append("För kort eller glest för tre delar. Hela samtalet – " + describe(covered, by_id, interest))
+        out.append("För kort eller glest för tre delar. Hela samtalet\n" + describe(covered, by_id, interest))
     else:
+        phases = []
         for i, label in enumerate(("Början", "Mitten", "Slutet")):
             group = {r["turn"] for r in rows if min(2, int(3 * (r["elapsed"] - rows[0]["elapsed"]) / span)) == i}
             batch = [(r, tag) for r, tag in covered if r["turn"] in group]
-            out.append(f"{label} ({len(batch)}/{len(group)}) – " +
-                       (describe(batch, by_id, interest) if len(batch) >= 2 else "För glest underlag."))
+            phases.append(dominant_styles(batch))
+            out.append(f"\n{label} ({len(batch)}/{len(group)} repliker)")
+            out.append(describe(batch, by_id, interest) if len(batch) >= 2 else "  För glest underlag.")
+        for voice in sorted(phases[0].keys() & phases[-1].keys()):
+            first, middle, last = (phase.get(voice) for phase in phases)
+            if first != last or (middle and middle != first):
+                chain = f"{first} i början"
+                if middle:
+                    chain += f", {middle} i mitten"
+                out.append(f"\n{voice} – vanligaste språkbruket var {chain} och {last} i slutet.")
     if interest:
-        out.append("Samtalsintresse – möjliga tecken i orden, ingen mätning av attraktion eller samtycke.")
+        out.append("\nSamtalsintresse – möjliga tecken i orden, ingen mätning av attraktion eller samtycke.")
         directions = exchanges(covered, by_id)
         mutual = [(a, b) for a, b in directions if a < b and directions[b, a]]
         if mutual:
