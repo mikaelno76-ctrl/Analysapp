@@ -2,7 +2,7 @@ name: Bygg APK
 
 on:
   push:
-    branches: [ main, feature/attraction-optional, feature/voice-diarization, feature/floating-analysis-button, feature/watch-notifications ]
+    branches: [ main, feature/attraction-optional, feature/voice-diarization, feature/floating-analysis-button, feature/watch-notifications, feature/conversation-context ]
   workflow_dispatch:
 
 jobs:

@@ -13,6 +13,7 @@ import cv2
 
 from .audio import SR, AudioHub, ToneBaseline, Utterance, prosody
 from .cloud import CloudAdvisor
+from .conversation import Conversation
 from .config import Config
 from .diarization import FaceActivity, SpeakerRegistry
 from .emotion import VALENCE, summarize
@@ -39,6 +40,7 @@ class Persona:
                             if cfg.audio_enabled else None)
         self._session_lock = threading.RLock()
         self.generation = 0
+        self.conversation = None
         self.diarization = False
         self.speakers = self._new_speakers()
         self.face_activity = FaceActivity()
@@ -68,7 +70,7 @@ class Persona:
         return SpeakerRegistry(self.cfg.speaker_match_threshold, self.cfg.speaker_new_below,
                                self.cfg.speaker_match_margin, self.cfg.speaker_max_guests)
 
-    def start_session(self, individuals: bool = True) -> None:
+    def start_session(self, individuals: bool = True, conversation: bool = False) -> None:
         with self._session_lock:
             self.active = False
             self.diarization = bool(individuals and self.cfg.speaker_diarization and self.voice_embedder)
@@ -85,9 +87,10 @@ class Persona:
             self.last_speech = None
             self.me_face_valence, self.me_face_summary = None, None
             self.me_face_seen = -1e9
+            self.conversation = Conversation(self.cloud) if conversation else None
             self.active = True
 
-    def stop_session(self) -> dict:
+    def stop_session(self) -> tuple[dict, Conversation | None]:
         with self._session_lock:
             self.active = False
             self.generation = self.audio.reset_session()
@@ -104,7 +107,10 @@ class Persona:
             self.tone.clear()
             self.last_speech = None
             self.diarization = False
-            return summary
+            conversation, self.conversation = self.conversation, None
+            if conversation:
+                conversation.close()
+            return summary, conversation
 
     # ------------------------------------------------------- bild (krok)
 
@@ -337,13 +343,21 @@ class Persona:
             voiced_seconds = len(u.voiced) / SR if u.voiced is not None else u.duration
             info["voiced_seconds"] = round(voiced_seconds, 2)
             self.speakers.record(u.speaker_key, voiced_seconds, u.tone["label"])
+        if self.conversation:
+            info["keywords"] = []
+            info["mismatch"] = False
+            if u.text and u.text.strip():
+                speaker = u.speaker_key if self.diarization and u.speaker_status == "matched" else "okänd"
+                info.update(self.conversation.add(u.text, speaker, u.end))
+                if speaker != "okänd" and u.face_valence is not None:
+                    info["linked_valence"] = round(float(u.face_valence), 2)
         self.last_speech = info
         self.relations.on_utterance(u.speaker, u.start, u.end)
         if u.speaker == "jag" and valence is not None and now - self.me_face_seen > 3:
             self.relations.my_voice_valence(u.end, valence)
         self._record(info)
 
-        if mismatch:
+        if mismatch and not self.conversation:
             self.events.emit("info", "mismatch",
                              f"{'Du' if u.speaker == 'jag' else 'Talaren'}: orden och tonen går isär",
                              "Positiva ord men spänd ton eller min – ironi eller dold känsla?")
@@ -358,7 +372,7 @@ class Persona:
         cloud_face_v = face_v if u.speaker == "jag" else None
         cloud_mismatch = bool(ta.get("hits") and ta["sentiment"] > 0.3 and
                               ((cloud_face_v is not None and cloud_face_v < -0.2) or tense))
-        if u.text and (cloud_mismatch or uncertain):
+        if not self.conversation and u.text and (cloud_mismatch or uncertain):
             ask = {"text": u.text, "speaker": "the user" if u.speaker == "jag" else "another person",
                    "tone": u.tone["label"].replace("/", " or "),
                    "face": f"valence {cloud_face_v:+.2f}" if cloud_face_v is not None else "not visible"}
@@ -460,12 +474,18 @@ class Persona:
                 "voice_model": self.voice_embedder.name if self.voice_embedder else None}
 
     def status(self) -> dict:
-        return {"audio": self.audio.status(),
+        context = self.conversation
+        return {"conversation": {"active": context is not None,
+                                 "available": bool(self.transcriber and self.cloud.enabled),
+                                 "message": context.status() if context else ""},
+                "audio": self.audio.status(),
                 "asr": self.transcriber.status() if self.transcriber else {"ready": False, "disabled": True},
                 "profile": {"face": bool(self.profile.face), "voice": bool(self.profile.voice)},
                 "diarization": {"available": bool(self.voice_embedder and self.cfg.speaker_diarization),
                                 "active": self.diarization}}
 
     def tick_speech_age(self) -> None:
+        if self.conversation:
+            self.conversation.tick()
         if self.last_speech:
             self.last_speech["age_s"] = round(time.time() - self.last_speech["wall"])

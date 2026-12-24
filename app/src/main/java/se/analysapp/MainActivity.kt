@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
                     onAudio = ::onAudioToggle,
                     attractionEnabled = attractionEnabled,
                     onAttraction = viewModel::setAttractionEnabled,
+                    onConversation = viewModel::setConversation,
                     overlayEnabled = overlayEnabled,
                     onOverlay = ::onOverlayToggle,
                     onEnroll = viewModel::enroll,

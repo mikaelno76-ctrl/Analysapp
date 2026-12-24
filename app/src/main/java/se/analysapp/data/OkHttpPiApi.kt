@@ -26,7 +26,11 @@ class OkHttpPiApi(
     ) { body ->
         val json = runCatching { JSONObject(body) }.getOrNull()
         val cloud = json?.optJSONObject("cloud")
+        val conversation = json?.optJSONObject("conversation")
         PiStatus(
+            conversationAvailable = conversation?.optBooleanOrNull("available"),
+            conversationActive = conversation?.optBoolean("active") ?: false,
+            conversationMessage = conversation?.optString("message").orEmpty(),
             running = json?.optBooleanOrNull("running"),
             mode = json?.str("mode"),
             camera = json?.str("camera"),
@@ -43,11 +47,12 @@ class OkHttpPiApi(
         )
     }
 
-    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean): ApiResult<Unit> {
+    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean): ApiResult<Unit> {
         val json = JSONObject()
             .put("mode", mode.apiValue)
             .put("camera", camera.apiValue)
             .put("attraction", attraction)
+            .put("conversation", conversation)
             .toString()
         val request = Request.Builder()
             .url("$baseUrl/start")

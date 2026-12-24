@@ -17,6 +17,9 @@ data class PiStatus(
     val faceEnrolled: Boolean = false,
     val voiceEnrolled: Boolean = false,
     val diarizationAvailable: Boolean? = null,
+    val conversationAvailable: Boolean? = null,
+    val conversationActive: Boolean = false,
+    val conversationMessage: String = "",
     val raw: String = "",
 )
 
@@ -41,7 +44,7 @@ sealed interface ApiResult<out T> {
  */
 interface PiApi {
     suspend fun status(): ApiResult<PiStatus>
-    suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean = false): ApiResult<Unit>
+    suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean = false, conversation: Boolean = false): ApiResult<Unit>
     suspend fun stop(): ApiResult<Unit>
     suspend fun enrollStart(kind: String): ApiResult<EnrollStatus>
     suspend fun enrollStatus(): ApiResult<EnrollStatus>

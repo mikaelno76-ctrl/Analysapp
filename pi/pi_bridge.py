@@ -3,7 +3,7 @@
 pi_bridge – API:t som Analysapp pratar med (http://127.0.0.1:8000 via adb reverse).
 
   GET  /status            anslutning + vad som körs (appen frågar var 3:e sekund)
-  POST /start             {"mode": "dialog", "camera": "phone_v4l2", "attraction": false}
+  POST /start             {"mode": "dialog", "camera": "phone_v4l2", "attraction": false, "conversation": false}
   POST /stop
   GET  /latest            senaste analysresultatet (JSON)
   GET  /events?since=N    händelser efter nummer N
@@ -61,6 +61,7 @@ class StartRequest(BaseModel):
     mode: str
     camera: str
     attraction: bool = False
+    conversation: bool = False
 
 
 class EnrollRequest(BaseModel):
@@ -79,8 +80,8 @@ def start(req: StartRequest):
     if req.camera not in CAMERAS:
         raise HTTPException(400, f"Okänd kamera '{req.camera}'. Giltiga: {', '.join(CAMERAS)}")
     try:
-        engine.start(req.mode, req.camera, req.attraction)
-    except CameraError as e:
+        engine.start(req.mode, req.camera, req.attraction, req.conversation)
+    except (CameraError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001
         log.exception("Start misslyckades")
@@ -218,6 +219,9 @@ def log_report(rel: str):
         raise HTTPException(404, "Filen finns inte")
     if engine.running and path == engine.recorder.path:
         raise HTTPException(409, "Sessionen pågår – stoppa först")
+    if engine.reports.pending(path):
+        return Response("Rapporten skapas. Uppdatera sidan om en liten stund.",
+                        media_type="text/plain", headers={"Retry-After": "5"}, status_code=202)
     out = path.with_suffix(".rapport.txt")
     if not out.exists():
         out = engine.reports.write(path)

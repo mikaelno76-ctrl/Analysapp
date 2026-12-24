@@ -147,6 +147,47 @@ När en session stoppas sparas en rapport på svenska bredvid loggen (`.rapport.
 
 Bilden vänds rätt automatiskt. Vill du låsa den, sätt `"camera_rotation"` till 0, 90, 180 eller 270 i `pi/config.json`.
 
+### AI-samtalsminne i Dialog och Möte
+
+Uppdatera både Pi och Android. Slå på ljudet och kontrollera att Pi:n har en
+fungerande molnnyckel och att tal till text är klart. Aktivera **AI-samtalsminne**
+med alla deltagares samtycke före start. Valet gäller nästa start, även via
+flytknappen. Flaggan `conversation` i POST /start är annars av. Appen visar
+senaste språktolkning och antalet tolkade repliker i avsnittet för samtalsminne.
+
+* Pi:n transkriberar lokalt och skickar upp till 24 repliker från de senaste
+  tre minuterna som text med tillfälliga röstetiketter till vald AI-leverantör.
+  Högst 320 tecken per replik och 3 000 tecken repliktext per fråga.
+  Tidigare repliker kan skickas igen för sammanhang. Enkel maskning av
+  e-post och långa nummer räcker inte för anonymisering. Namn kan finnas kvar.
+  I detta läge ersätts de vanliga molnfrågorna om ansiktsbilder och enskilda
+  repliker. Varken bilder, röstprov eller ljud skickas till språkmodellen.
+* Svar med fördefinierade kategorier kopplas till lokala observationer.
+  Repliktext och nyckelord sparas inte i sessionsloggen i detta läge.
+  Efter stopp kan en sista fråga gå iväg. Rapporttråden sparar kategorierna
+  sist i sessionens JSONL och släpper textminnet. Rapportens separata
+  molnsammanfattning får inte samtalsdelen. `report_cloud` styr bara den
+  sammanfattningen. `cloud_enabled` styr molnfunktionerna överlag.
+* Högst 30 frågeomgångar per session inom den delade dygnsgränsen
+  `cloud_max_calls_per_day` (normalt 200). Med nya repliker är intervallet
+  först minst 20 sekunder, efter 10 frågor en minut och efter 20 två minuter.
+  Sista frågan reserveras för avslutet och kan göras direkt vid stopp.
+  Varje fråga tolkar upp till åtta nya repliker. Kontrollera täckningen
+  i rapporten, särskilt vid snabbt tal, långa samtal eller nätfel.
+* Rapporten delar tiden från första till sista transkriberade replik i
+  tredjedelar om det finns minst sex tolkade repliker och 30 sekunders spann.
+  En del behöver två tolkningar. Annars visas brist på underlag.
+  Slå även på **Intresseanalys** för att följa personliga följdfrågor i
+  båda riktningarna mellan matchade röster, inbjudningar och avböjanden.
+  Röstläge kräver en inlärd baslinje och ansiktsvalens kräver en tidsmässigt
+  matchad munrörelse. Samtalsintresse hålls separat från ansiktsindexet.
+
+Prova gärna med två införstådda personer. Börja med småprat, följ upp en
+detalj från den andra personen och avsluta med ett vänligt nej till ett förslag.
+Vänta tills sista repliken transkriberats före stopp. Kontrollera sedan
+**rapport** under `http://127.0.0.1:8000/logs`. Testa även att nästa start
+sker med samtalsminnet av.
+
 ### Experimentellt: intresseanalys
 
 Reglaget under **Experimentellt** är av från början och sparas i telefonens

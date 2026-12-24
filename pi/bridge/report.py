@@ -17,6 +17,8 @@ import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from . import conversation
+
 log = logging.getLogger("pi_bridge")
 
 PROMPT = """Du får ett sammandrag av en automatisk känsloanalys av ett möte eller samtal.
@@ -77,7 +79,7 @@ def summarize_log(path: Path) -> str | None:
     speech = [r for r in rows if r.get("type") == "speech"]
     events = [r for r in rows if r.get("type") == "event" and r.get("kind") not in ("started", "stopped", "enrolled")]
     start = next((r for r in rows if r.get("type") == "start"), {})
-    if not ticks and not speech and start.get("attraction") is not True:
+    if not ticks and not speech and not start.get("conversation") and start.get("attraction") is not True:
         return None
     stop = next((r for r in rows if r.get("type") == "stop"), {})
     out = [f"Start: {start.get('time', '?').replace('T', ' ')}. Läge: {start.get('mode', '?')}. "
@@ -161,6 +163,9 @@ def summarize_log(path: Path) -> str | None:
         out += [f"  {e.get('clock', '')[:5]} {e.get('title', '')}" for e in events[:25]]
     if start.get("attraction") is True:
         out.extend(["", *_expression_section(ticks)])
+    if start.get("conversation") is True:
+        result = next((r for r in rows if r.get("type") == "conversation"), {})
+        out.extend(["", *conversation.section(speech, result, start.get("attraction") is True)])
     return "\n".join(out)
 
 
@@ -168,6 +173,10 @@ class ReportWriter:
     def __init__(self, cfg, cloud):
         self.cfg, self.cloud = cfg, cloud
         self._lock = threading.Lock()
+        self._pending = set()
+
+    def pending(self, path):
+        return path.resolve() in self._pending
 
     def write(self, log_path: Path) -> Path | None:
         """Skapar (eller skriver om) rapporten. Kan ta några sekunder vid molnanrop."""
@@ -179,6 +188,7 @@ class ReportWriter:
             if self.cfg.report_cloud:
                 # Experimentdelen skrivs lokalt och skickas aldrig som extra underlag.
                 cloud_digest = digest.split("\n" + EXPERIMENT_HEADING, 1)[0]
+                cloud_digest = cloud_digest.split("\n" + conversation.HEADING, 1)[0]
                 cloud_lines = []
                 in_voice_section = False
                 for line in cloud_digest.splitlines():
@@ -195,14 +205,24 @@ class ReportWriter:
             log.info("Rapport sparad: %s (%s)", out.name, "moln" if text else "lokal")
             return out
 
-    def write_later(self, log_path: Path | None) -> None:
+    def write_later(self, log_path: Path | None, context=None) -> None:
         if not log_path:
             return
 
+        self._pending.add(log_path.resolve())
+
         def run():
             try:
+                if context:
+                    result = context.finish()
+                    # Append to the original closed session only, never the active recorder.
+                    with log_path.open("r+", encoding="utf-8") as fh:
+                        fh.seek(0, 2)
+                        fh.write(json.dumps(result, ensure_ascii=False) + "\n")
                 self.write(log_path)
             except Exception:  # noqa: BLE001
                 log.exception("Kunde inte skriva rapporten")
+            finally:
+                self._pending.discard(log_path.resolve())
 
         threading.Thread(target=run, name="rapport", daemon=False).start()

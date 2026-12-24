@@ -65,9 +65,12 @@ class Engine:
 
     # ------------------------------------------------------------ styrning
 
-    def start(self, mode_key: str, camera_key: str, attraction: bool = False) -> None:
+    def start(self, mode_key: str, camera_key: str, attraction: bool = False,
+              conversation: bool = False) -> None:
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
+        if conversation and not (MODES[mode_key].report_individuals and self.cfg.audio_enabled and self.cloud.enabled):
+            raise ValueError("AI-samtalsminne kräver dialog eller möte, ljud och en aktiv molnnyckel")
         self.stop()
         camera = create_camera(camera_key, self.cfg)   # ValueError om okänd
         try:
@@ -84,8 +87,9 @@ class Engine:
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.alerts.reset()
         self.cloud.reset_session()
-        self.persona.start_session(individuals=MODES[mode_key].report_individuals)
-        self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled)
+        self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation)
+        self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
+                            conversation=conversation)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -107,8 +111,7 @@ class Engine:
             self.attraction_enabled = False
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
-            self.recorder.stop("stopp", self.persona.stop_session())
-            self.reports.write_later(self.recorder.path)
+            self._finish_session("stopp")
             log.info("STOPP")
 
     def shutdown(self) -> None:
@@ -208,8 +211,12 @@ class Engine:
                 self.camera, self.running = None, False
                 self.attraction_enabled = False
             self.events.emit("varning", "error", "Analysen avbröts", failure)
-            self.recorder.stop("fel: " + failure, self.persona.stop_session())
-            self.reports.write_later(self.recorder.path)
+            self._finish_session("fel: " + failure)
+
+    def _finish_session(self, reason):
+        summary, conversation = self.persona.stop_session()
+        self.recorder.stop(reason, summary)
+        self.reports.write_later(self.recorder.path, conversation)
 
     # ------------------------------------------------------- ansikten/känslor
 
@@ -231,7 +238,8 @@ class Engine:
                         t.frames_since_emotion = 0
 
         self._apply_cloud(tracker.tracks)
-        self._ask_cloud(frame, visible, now)
+        if self.persona.conversation is None:
+            self._ask_cloud(frame, visible, now)
         self.persona.process_faces(frame, now, visible)
         self.persona.observe_mouths(frame, now, visible)
 

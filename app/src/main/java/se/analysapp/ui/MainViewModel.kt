@@ -37,6 +37,10 @@ data class UiState(
     val cloudEnabled: Boolean = false,
     val cloudCallsToday: Int = 0,
     val audioReceiving: Boolean = false,
+    val conversationAvailable: Boolean? = null,
+    val conversationActive: Boolean = false,
+    val conversationMessage: String = "",
+    val conversationNext: Boolean = false,
     val asrReady: Boolean = false,
     val faceEnrolled: Boolean = false,
     val voiceEnrolled: Boolean = false,
@@ -97,7 +101,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectMode(mode: AnalysisMode) {
         if (_state.value.running || _state.value.busy) return
         AppSettings.saveMode(getApplication(), mode)
-        _state.update { it.copy(mode = mode) }
+        _state.update { it.copy(mode = mode, conversationNext = false) }
     }
 
     fun setNotifyLevel(level: NotifyLevel) {
@@ -114,8 +118,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Anropas först när mikrofonbehörigheten är klar (MainActivity frågar). */
     fun setAudioEnabled(on: Boolean) {
+        if (!on) _state.update { it.copy(conversationNext = false) }
         AppSettings.setAudioEnabled(getApplication(), on)
         if (LiveMonitorService.alive) LiveMonitorService.audioChanged(getApplication())
+    }
+
+    fun setConversation(on: Boolean) {
+        _state.update { if (it.running || it.busy) it else it.copy(conversationNext = on) }
     }
 
     fun setAttractionEnabled(on: Boolean) {

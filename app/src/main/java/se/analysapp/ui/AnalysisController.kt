@@ -52,6 +52,10 @@ object AnalysisController {
                 cloudCallsToday = st.cloudCallsToday,
                 audioReceiving = st.audioReceiving,
                 asrReady = st.asrReady,
+                conversationAvailable = st.conversationAvailable,
+                conversationActive = running && st.conversationActive,
+                conversationMessage = st.conversationMessage,
+                conversationNext = !running && s.conversationNext,
                 faceEnrolled = st.faceEnrolled,
                 voiceEnrolled = st.voiceEnrolled,
                 diarizationAvailable = st.diarizationAvailable,
@@ -95,8 +99,16 @@ object AnalysisController {
                     applyStatus(status.value)
                     val s = mutableState.value
                     val result = if (s.running) api.stop() else {
+                        if (s.conversationNext && (s.conversationAvailable != true ||
+                                !AppSettings.audioEnabled.value || s.mode == AnalysisMode.LARGE_GROUP)) {
+                            mutableState.update { it.copy(message = "Kontrollera Pi-version, ljud och molnnyckel",
+                                isError = true) }
+                            return@withLock
+                        }
                         LiveRepository.clearSession()
-                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value)
+                        // Consume this choice even if the response is lost.
+                        mutableState.update { it.copy(conversationNext = false) }
+                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(

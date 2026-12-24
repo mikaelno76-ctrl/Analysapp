@@ -69,6 +69,8 @@ class CloudAdvisor:
         self.enabled = bool(cfg.cloud_enabled and self.providers)
         self._usage_path = Path(cfg.logs_dir) / "cloud_usage.json"
         self.usage = self._load_usage()
+        self._context_provider = 0
+        self._request_lock = threading.Lock()
         self._jobs: queue.Queue = queue.Queue(maxsize=1)
         self._results: queue.Queue = queue.Queue()
         self._busy = threading.Event()
@@ -225,14 +227,12 @@ class CloudAdvisor:
                   f"Judge the speaker's real feeling. Emotions: {', '.join(EN_LABELS)}. "
                   'Reply ONLY JSON: {"s":<-1..1 sentiment>,"e":"<emotion>","i":<true if ironic/sarcastic>}')
         for provider in self.providers:
-            t0 = time.monotonic()
             try:
-                text, tin, tout = getattr(self, f"_text_{provider}")(prompt)
+                text = self._invoke(provider, "text", prompt)
             except Exception as e:  # noqa: BLE001
                 self.usage["last_error"] = f"{provider}: {e}"[:300]
                 log.warning("Moln-AI (text) %s misslyckades: %s", provider, e)
                 continue
-            self._count(provider, tin, tout, time.monotonic() - t0)
             m = re.search(r"\{.*\}", text, re.S)
             try:
                 d = json.loads(m.group(0)) if m else None
@@ -246,6 +246,30 @@ class CloudAdvisor:
             return
         callback(None)
 
+    def _invoke(self, provider, method, *args):
+        # The previous report can still be running when the next session starts.
+        # Serialize the quota check, provider request and accounting off the camera thread.
+        with self._request_lock:
+            self._roll_day()
+            if self.usage["calls_today"] >= self.cfg.cloud_max_calls_per_day:
+                return ""
+            t0 = time.monotonic()
+            text, tin, tout = getattr(self, f"_{method}_{provider}")(*args)
+            self._count(provider, tin, tout, time.monotonic() - t0)
+            return text
+
+    def ask_context(self, prompt):
+        """One provider per batch. Do not copy transcript fragments from errors into logs."""
+        if not self.enabled:
+            return None
+        provider = self.providers[self._context_provider % len(self.providers)]
+        try:
+            return self._invoke(provider, "text", prompt, 600, True)
+        except Exception:
+            self._context_provider += 1
+            log.warning("Samtalsanalys via %s misslyckades", provider)
+            return None
+
     def write_text(self, prompt: str, max_tokens: int = 600) -> str | None:
         """Löpande text från billigaste tillgängliga modell. Blockerar – kör i egen tråd."""
         if not self.enabled:
@@ -254,14 +278,12 @@ class CloudAdvisor:
         if self.usage["calls_today"] >= self.cfg.cloud_max_calls_per_day:
             return None
         for provider in self.providers:
-            t0 = time.monotonic()
             try:
-                text, tin, tout = getattr(self, f"_text_{provider}")(prompt, max_tokens, False)
+                text = self._invoke(provider, "text", prompt, max_tokens, False)
             except Exception as e:  # noqa: BLE001
                 self.usage["last_error"] = f"{provider}: {e}"[:300]
                 log.warning("Moln-AI (rapport) %s misslyckades: %s", provider, e)
                 continue
-            self._count(provider, tin, tout, time.monotonic() - t0)
             if text.strip():
                 return text
         return None
@@ -305,15 +327,13 @@ class CloudAdvisor:
         b64 = base64.b64encode(image).decode()
         prompt = self._prompt(reqs)
         for provider in self.providers:
-            t0 = time.monotonic()
             try:
-                text, tin, tout = getattr(self, f"_call_{provider}")(b64, prompt, len(reqs))
+                text = self._invoke(provider, "call", b64, prompt, len(reqs))
             except Exception as e:  # noqa: BLE001
                 self.usage["last_error"] = f"{provider}: {e}"[:300]
                 log.warning("Moln-AI %s misslyckades: %s", provider, e)
                 continue
             parsed = self.parse(text, len(reqs))
-            self._count(provider, tin, tout, time.monotonic() - t0)
             if not parsed:
                 log.warning("Moln-AI %s gav oläsbart svar: %.120s", provider, text)
                 continue

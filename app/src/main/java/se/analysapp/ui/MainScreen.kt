@@ -52,6 +52,7 @@ fun MainScreen(
     onAudio: (Boolean) -> Unit,
     attractionEnabled: Boolean,
     onAttraction: (Boolean) -> Unit,
+    onConversation: (Boolean) -> Unit,
     overlayEnabled: Boolean,
     onOverlay: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
@@ -175,6 +176,38 @@ fun MainScreen(
                     "Ändras före start; inget individunderlag i publik- eller värmeläge.",
                 color = Muted, fontSize = 13.sp,
             )
+        }
+
+        Section("AI-samtalsminne") {
+            val available = state.conversationAvailable == true && audioEnabled &&
+                state.mode != AnalysisMode.LARGE_GROUP
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.running) "Det här samtalet" else "Bara nästa samtal",
+                    modifier = Modifier.weight(1f), color = Color.White, fontSize = 17.sp)
+                Switch(
+                    checked = if (state.running) state.conversationActive else state.conversationNext,
+                    onCheckedChange = onConversation,
+                    enabled = !locked && (available || state.conversationNext),
+                )
+            }
+            Text("Aktivera med allas samtycke. Upp till tre minuters repliker och tillfälliga " +
+                "röstetiketter skickas som text till moln-AI, även vid avslut. Inget ljud eller " +
+                "bilder skickas till AI i detta läge. Gäller även start med flytknappen.",
+                color = Muted, fontSize = 13.sp)
+            Text("Rapporten jämför språk, ton och ansiktsuttryck över tid. Slå även på " +
+                "intresseanalys för personliga följdfrågor, inbjudningar och gränser.",
+                color = Muted, fontSize = 13.sp)
+            val note = when {
+                state.connection != Connection.CONNECTED -> "Väntar på kontakt med Pi:n"
+                state.conversationAvailable == null -> "Uppdatera Pi:n för att använda samtalsminnet"
+                !audioEnabled -> "Slå på ljud för att analysera tal"
+                state.mode == AnalysisMode.LARGE_GROUP -> "Välj Dialog eller Möte"
+                !state.cloudEnabled || state.conversationAvailable != true -> "Kontrollera molnnyckel och ljud på Pi:n"
+                state.conversationActive && !state.asrReady -> "Väntar på tal till text"
+                state.conversationActive -> state.conversationMessage
+                else -> "Högst 30 textfrågor per samtal inom Pi:ns dygnsgräns"
+            }
+            Text(note, color = if (state.conversationActive) Green else Muted, fontSize = 13.sp)
         }
 
         Section("Jag") {
