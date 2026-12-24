@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 val events by viewModel.events.collectAsStateWithLifecycle()
                 val notifyLevel by viewModel.notifyLevel.collectAsStateWithLifecycle()
                 val audioEnabled by viewModel.audioEnabled.collectAsStateWithLifecycle()
+                val attractionEnabled by viewModel.attractionEnabled.collectAsStateWithLifecycle()
                 MainScreen(
                     state = state,
                     live = live,
@@ -64,6 +65,8 @@ class MainActivity : ComponentActivity() {
                     onOpenPreview = { openInBrowser("/preview.jpg") },
                     audioEnabled = audioEnabled,
                     onAudio = ::onAudioToggle,
+                    attractionEnabled = attractionEnabled,
+                    onAttraction = viewModel::setAttractionEnabled,
                     onEnroll = viewModel::enroll,
                     onForgetMe = viewModel::forgetMe,
                 )

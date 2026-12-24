@@ -57,6 +57,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val liveConnected: StateFlow<Boolean> = LiveRepository.connected
     val notifyLevel: StateFlow<NotifyLevel> = AppSettings.notifyLevel
     val audioEnabled: StateFlow<Boolean> = AppSettings.audioEnabled
+    val attractionEnabled: StateFlow<Boolean> = AppSettings.attractionEnabled
 
     private var pollJob: Job? = null
 
@@ -121,6 +122,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.running) LiveMonitorService.audioChanged(getApplication())
     }
 
+    fun setAttractionEnabled(on: Boolean) {
+        if (!_state.value.running && !_state.value.busy) {
+            AppSettings.setAttractionEnabled(getApplication(), on)
+        }
+    }
+
     /** Lär in ditt ansikte ("face") eller din röst ("voice"); följer förloppet tills det är klart. */
     fun enroll(kind: String) {
         viewModelScope.launch {
@@ -156,8 +163,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (s.busy) return
         _state.update { it.copy(busy = true, message = null, isError = false) }
 
+        val attraction = AppSettings.attractionEnabled.value
         viewModelScope.launch {
-            val result = if (s.running) api.stop() else api.start(s.mode, s.camera)
+            val result = if (s.running) api.stop() else api.start(s.mode, s.camera, attraction)
             _state.update {
                 when (result) {
                     is ApiResult.Ok -> it.copy(

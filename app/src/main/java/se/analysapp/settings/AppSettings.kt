@@ -22,16 +22,26 @@ object AppSettings {
     private val _audioEnabled = MutableStateFlow(false)
     val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
 
+    /** Experimentell analys av positiva ansiktsuttryck (av som standard). */
+    private val _attractionEnabled = MutableStateFlow(false)
+    val attractionEnabled: StateFlow<Boolean> = _attractionEnabled.asStateFlow()
+
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val saved = prefs.getString("notify", null)
         _notifyLevel.value = NotifyLevel.entries.firstOrNull { it.name == saved } ?: NotifyLevel.WARNINGS
         _audioEnabled.value = prefs.getBoolean("audio", false)
+        _attractionEnabled.value = prefs.getBoolean("attraction", false)
     }
 
     fun setAudioEnabled(context: Context, on: Boolean) {
         _audioEnabled.value = on
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("audio", on).apply()
+    }
+
+    fun setAttractionEnabled(context: Context, on: Boolean) {
+        _attractionEnabled.value = on
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("attraction", on).apply()
     }
 
     fun setNotifyLevel(context: Context, level: NotifyLevel) {

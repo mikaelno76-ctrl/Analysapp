@@ -3,7 +3,7 @@
 pi_bridge – API:t som Analysapp pratar med (http://127.0.0.1:8000 via adb reverse).
 
   GET  /status            anslutning + vad som körs (appen frågar var 3:e sekund)
-  POST /start             {"mode": "dialog", "camera": "phone_v4l2"}
+  POST /start             {"mode": "dialog", "camera": "phone_v4l2", "attraction": false}
   POST /stop
   GET  /latest            senaste analysresultatet (JSON)
   GET  /events?since=N    händelser efter nummer N
@@ -60,6 +60,7 @@ app = FastAPI(title="pi_bridge", lifespan=lifespan)
 class StartRequest(BaseModel):
     mode: str
     camera: str
+    attraction: bool = False
 
 
 class EnrollRequest(BaseModel):
@@ -78,7 +79,7 @@ def start(req: StartRequest):
     if req.camera not in CAMERAS:
         raise HTTPException(400, f"Okänd kamera '{req.camera}'. Giltiga: {', '.join(CAMERAS)}")
     try:
-        engine.start(req.mode, req.camera)
+        engine.start(req.mode, req.camera, req.attraction)
     except CameraError as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001

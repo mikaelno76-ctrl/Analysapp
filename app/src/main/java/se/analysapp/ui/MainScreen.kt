@@ -46,6 +46,8 @@ fun MainScreen(
     onOpenPreview: () -> Unit,
     audioEnabled: Boolean,
     onAudio: (Boolean) -> Unit,
+    attractionEnabled: Boolean,
+    onAttraction: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
     onForgetMe: () -> Unit,
 ) {
@@ -115,6 +117,32 @@ fun MainScreen(
                 Switch(checked = audioEnabled, onCheckedChange = onAudio)
             }
             Text("Ord och tonläge analyseras på Pi:n. Hela meningar sparas inte.", color = Muted, fontSize = 13.sp)
+        }
+
+        Section("Experimentellt") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Card)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Intresseanalys (experimentell)", color = Color.White, fontSize = 17.sp)
+                    Text(
+                        "Positiva ansiktsuttryck – ingen mätning av attraktion",
+                        color = Muted, fontSize = 13.sp,
+                    )
+                }
+                Switch(checked = attractionEnabled, onCheckedChange = onAttraction, enabled = !locked)
+            }
+            Text(
+                "Visar valens och modellens klassning som glad i sessionsrapporten. " +
+                    "Säger inget säkert om intresse eller samtycke. Använd med informerade deltagare. " +
+                    "Ändras före start; inget individunderlag i publik- eller värmeläge.",
+                color = Muted, fontSize = 13.sp,
+            )
         }
 
         Section("Jag") {

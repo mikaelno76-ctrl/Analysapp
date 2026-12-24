@@ -146,3 +146,22 @@ Utöver de åtta grundkänslorna tolkas finare lägen (road, nöjd, lättad, fö
 När en session stoppas sparas en rapport på svenska bredvid loggen (`.rapport.txt`). Den öppnas via länken **rapport** på loggsidan. Med moln-nyckel skrivs den i löpande text av den billiga modellen; bara siffror och känsloord skickas. Stäng av med `"report_cloud": false` i `pi/config.json`.
 
 Bilden vänds rätt automatiskt. Vill du låsa den, sätt `"camera_rotation"` till 0, 90, 180 eller 270 i `pi/config.json`.
+
+### Experimentellt: intresseanalys
+
+Reglaget under **Experimentellt** är av från början och sparas i telefonens
+inställningar. Ändra det innan en session startas. Uppdatera både Androidappen
+och Pi-bryggan; äldre klienter utelämnar flaggan och får funktionen avstängd.
+
+I individuella ansiktslägen läggs ett lokalt experimentindex till i
+sessionsrapporten: +0,30 om modellens valens är över 0,2 och +0,25 om den
+klassar uttrycket som glad. Osäkra/saknade resultat, den egna inlärda profilen
+och publik-/värmelägen ger inga individuella index. Minst fem loggade
+observationer krävs för ett medelvärde. Rapporten anger antalet observationer.
+Inga extra bilder, ljud eller molnanrop tillkommer; experimentdelen skickas
+inte till rapportens molnmodell.
+
+Indexet är inte en sannolikhet för romantisk attraktion eller samtycke.
+Vikterna är inte vetenskapligt validerade. Spegling och reaktioner finns sedan
+tidigare separat i rapporten och ingår inte i indexet. Informera deltagarna
+och använd endast med deras godkännande.

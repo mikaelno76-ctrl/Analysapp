@@ -44,16 +44,21 @@ class SessionRecorder:
 
     # ------------------------------------------------------------- session
 
-    def start(self, mode: str, camera: str, device: str) -> None:
+    def start(self, mode: str, camera: str, device: str, attraction: bool = False) -> None:
         self.stop("ny session")
         now = datetime.now()
         day = self.root / now.strftime("%Y-%m-%d")
         day.mkdir(parents=True, exist_ok=True)
         self.path = day / f"session_{now:%H%M%S}_{mode}_{camera}.jsonl"
         with self._lock:
-            self._fh = self.path.open("a", encoding="utf-8")
+            suffix = 0
+            while self.path.exists():
+                suffix += 1
+                self.path = day / f"session_{now:%H%M%S}_{mode}_{camera}_{suffix}.jsonl"
+            self._fh = self.path.open("x", encoding="utf-8")
             self._started = now
             self._mode, self._camera = mode, camera
+            self._attraction = attraction
             self._last_write = 0.0
             self._n = 0
             self._people_sum = 0
@@ -66,7 +71,7 @@ class SessionRecorder:
             self._cloud = 0
             self._utterances = 0
             self._write({"type": "start", "time": now.isoformat(timespec="seconds"),
-                         "mode": mode, "camera": camera, "device": device})
+                         "mode": mode, "camera": camera, "device": device, "attraction": attraction})
         log.info("Loggar till %s", self.path)
 
     def record(self, result: dict) -> None:
@@ -92,6 +97,11 @@ class SessionRecorder:
         with self._lock:
             if not self._fh:
                 return
+            if self._attraction:
+                signals = [[p["id"], p["attraction"]] for p in result.get("persons", [])
+                           if not p.get("is_me") and p.get("attraction") is not None]
+                if signals:
+                    row["attraction"] = signals
             self._write(row)
             self._n += 1
             self._people_sum += n

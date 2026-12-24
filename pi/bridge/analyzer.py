@@ -13,6 +13,7 @@ from collections import deque
 import cv2
 import numpy as np
 
+from .attraction import positive_expression
 from .cameras import CameraError, CameraSource, create_camera
 from .cloud import CloudAdvisor, CloudRequest
 from .config import Config
@@ -54,6 +55,7 @@ class Engine:
         self.mode: ModeSettings | None = None
 
         self.running = False
+        self.attraction_enabled = False
         self.started_at: float | None = None
         self.last_error: str | None = None
         self.fps = 0.0
@@ -63,7 +65,7 @@ class Engine:
 
     # ------------------------------------------------------------ styrning
 
-    def start(self, mode_key: str, camera_key: str) -> None:
+    def start(self, mode_key: str, camera_key: str, attraction: bool = False) -> None:
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
         self.stop()
@@ -77,12 +79,13 @@ class Engine:
             raise
         with self._lock:
             self.camera, self.mode = camera, MODES[mode_key]
+            self.attraction_enabled = attraction
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.alerts.reset()
         self.cloud.reset_session()
         self.persona.start_session()
-        self.recorder.start(mode_key, camera_key, camera.device)
+        self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -101,6 +104,7 @@ class Engine:
                 was_running = True
             self.camera = None
             self.running = False
+            self.attraction_enabled = False
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
             self.recorder.stop("stopp", self.persona.stop_session())
@@ -116,6 +120,7 @@ class Engine:
             active = self.running and self.camera is not None
             return {
                 "running": self.running,
+                "attraction": bool(active and self.attraction_enabled),
                 "mode": self.mode.key if self.mode and active else None,
                 "camera": self.camera.key if active else None,
                 "device_path": self.camera.device if active else None,
@@ -200,6 +205,7 @@ class Engine:
                 if self.camera:
                     self.camera.close()
                 self.camera, self.running = None, False
+                self.attraction_enabled = False
             self.events.emit("varning", "error", "Analysen avbröts", failure)
             self.recorder.stop("fel: " + failure, self.persona.stop_session())
             self.reports.write_later(self.recorder.path)
@@ -247,6 +253,10 @@ class Engine:
                 (my_probs if t.is_me else all_probs).append(ep)
             if t.cloud and time.time() - t.cloud["time"] < 120:
                 p["cloud"] = t.cloud
+            if self.attraction_enabled and mode.report_individuals:
+                signal = positive_expression(p)
+                if signal is not None:
+                    p["attraction"] = signal
             persons.append(p)
 
         group = None

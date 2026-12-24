@@ -2,7 +2,7 @@ name: Bygg APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/attraction-optional ]
   workflow_dispatch:
 
 jobs:
