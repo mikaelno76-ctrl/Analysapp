@@ -45,7 +45,7 @@ class SessionRecorder:
     # ------------------------------------------------------------- session
 
     def start(self, mode: str, camera: str, device: str, attraction: bool = False,
-              conversation: bool = False, pets: bool = False) -> None:
+              conversation: bool = False, pets: bool = False, layout: dict | None = None) -> None:
         self.stop("ny session")
         now = datetime.now()
         day = self.root / now.strftime("%Y-%m-%d")
@@ -73,7 +73,7 @@ class SessionRecorder:
             self._utterances = 0
             self._write({"type": "start", "time": now.isoformat(timespec="seconds"),
                          "mode": mode, "camera": camera, "device": device, "attraction": attraction,
-                         "conversation": conversation, "pets": pets})
+                         "conversation": conversation, "pets": pets, "layout": layout})
         log.info("Loggar till %s", self.path)
 
     def record(self, result: dict) -> None:

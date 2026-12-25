@@ -63,6 +63,7 @@ class StartRequest(BaseModel):
     attraction: bool = False
     conversation: bool = False
     pets: bool = False
+    layout: dict | None = None
 
 
 class EnrollRequest(BaseModel):
@@ -81,7 +82,7 @@ def start(req: StartRequest):
     if req.camera not in CAMERAS:
         raise HTTPException(400, f"Okänd kamera '{req.camera}'. Giltiga: {', '.join(CAMERAS)}")
     try:
-        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets)
+        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout)
     except (CameraError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001

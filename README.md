@@ -147,6 +147,36 @@ När en session stoppas sparas en rapport på svenska bredvid loggen (`.rapport.
 
 Bilden vänds rätt automatiskt. Vill du låsa den, sätt `"camera_rotation"` till 0, 90, 180 eller 270 i `pi/config.json`.
 
+### Egna rumskonfigurationer
+
+I appens **Rumskonfiguration** väljer du Standard eller skapar en ny
+konfiguration. Välj kamerakälla, ge konfigurationen ett namn och redigera
+planen uppifrån. Välj en markör och tryck på planen där den ska stå
+(K = kamera, M = mikrofon, J = jag, 1–15 = andra deltagarplatser).
+Kamera, mikrofon och platser kan placeras oberoende av varandra.
+Ange kamerans riktning och ungefärliga horisontella bildvinkel,
+samt mikrofontyp. Spara namn med knappen; övriga ändringar sparas direkt.
+Du kan spara upp till 20 konfigurationer. Vald profil överlever omstart
+och används även av flytknappen.
+
+Pi:n validerar planen vid start. Antalet planerade platser inklusive du
+väljer befintligt analysläge: 1–2 dialog, 3–12 möte, 13–16 större grupp
+(ingen individuell analys i sistnämnda läge). Läge och kamerakälla
+följer profilen. Standard behåller tidigare meny och kan användas med
+äldre Pi-versioner. /start har en valfri JSON-parameter `layout`;
+/status anger stöd och aktiv profils sammanfattning. Rapporter sparar
+namn, antal platser och uppgiven hårdvara, men inga koordinater.
+Uppgifterna skickas inte vidare till molnrapporten.
+
+Planen är en manuell, relativ skiss utan verklig längdskala.
+Varken positioner eller bildvinkel är kalibrerade. De används inte för
+talarlokalisering eller identifiering av personer. Telefonens ljudström är
+fortfarande mono även när en array anges. Faktiskt stöd för flermikrofoner
+kräver separat flerkanalsinsamling och kalibrering. FOV-reglaget styr
+skissen, inte den anslutna kamerans optik eller zoom.
+Planera tillsammans med informerade deltagare och redigera när analysen
+är stoppad.
+
 ### Flerspråkiga samtal och husdjur (experimentellt)
 
 Uppdatera både Pi och Android från `feature/languages-and-pets`.

@@ -3,6 +3,8 @@ package se.analysapp.settings
 import android.content.Context
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.model.RoomProfile
+import org.json.JSONArray
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +50,24 @@ object AppSettings {
     fun setOverlayEnabled(context: Context, on: Boolean) {
         _overlayEnabled.value = on
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("overlay", on).apply()
+    }
+
+    fun savedProfiles(context: Context): List<RoomProfile> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("room_profiles", null)
+        return runCatching {
+            val a = JSONArray(raw ?: "[]")
+            List(a.length().coerceAtMost(20)) { i -> runCatching { RoomProfile.read(a.getJSONObject(i)) }.getOrNull() }
+                .filterNotNull().distinctBy { it.id }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savedProfileId(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("room_selected", null)
+
+    fun saveProfiles(context: Context, profiles: List<RoomProfile>, selected: String?) {
+        val a = JSONArray().also { arr -> profiles.forEach { arr.put(it.saved()) } }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("room_profiles", a.toString()).putString("room_selected", selected).apply()
     }
 
     fun savedMode(context: Context): AnalysisMode =

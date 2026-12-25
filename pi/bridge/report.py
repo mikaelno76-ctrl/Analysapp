@@ -17,7 +17,7 @@ import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import conversation, languages, pets
+from . import conversation, languages, pets, layouts
 
 log = logging.getLogger("pi_bridge")
 
@@ -79,7 +79,7 @@ def summarize_log(path: Path) -> str | None:
     speech = [r for r in rows if r.get("type") == "speech"]
     events = [r for r in rows if r.get("type") == "event" and r.get("kind") not in ("started", "stopped", "enrolled")]
     start = next((r for r in rows if r.get("type") == "start"), {})
-    if not ticks and not speech and not start.get("conversation") and not start.get("pets") and start.get("attraction") is not True:
+    if not ticks and not speech and not start.get("layout") and not start.get("conversation") and not start.get("pets") and start.get("attraction") is not True:
         return None
     stop = next((r for r in rows if r.get("type") == "stop"), {})
     out = [f"Start: {start.get('time', '?').replace('T', ' ')}. Läge: {start.get('mode', '?')}. "
@@ -161,6 +161,8 @@ def summarize_log(path: Path) -> str | None:
     if events:
         out.append("Händelser:")
         out += [f"  {e.get('clock', '')[:5]} {e.get('title', '')}" for e in events[:25]]
+    if start.get("layout"):
+        out.extend(["", *layouts.section(start["layout"])])
     if start.get("pets") is True:
         out.extend(["", *pets.section([r for r in rows if r.get("type") == "pet_sample"])])
     lang = languages.section(speech)
@@ -196,6 +198,7 @@ class ReportWriter:
                 cloud_digest = cloud_digest.split("\n" + conversation.HEADING, 1)[0]
                 cloud_digest = cloud_digest.split("\n" + languages.HEADING, 1)[0]
                 cloud_digest = cloud_digest.split("\n" + pets.HEADING, 1)[0]
+                cloud_digest = cloud_digest.split("\n" + layouts.HEADING, 1)[0]
                 cloud_lines = []
                 in_voice_section = False
                 for line in cloud_digest.splitlines():

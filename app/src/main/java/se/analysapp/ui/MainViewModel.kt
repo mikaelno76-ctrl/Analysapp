@@ -18,6 +18,7 @@ import se.analysapp.live.LiveRepository
 import se.analysapp.live.PiEvent
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.model.RoomProfile
 import se.analysapp.settings.AppSettings
 import se.analysapp.settings.NotifyLevel
 import se.analysapp.settings.NotifyDelivery
@@ -52,7 +53,13 @@ data class UiState(
     val voiceEnrolled: Boolean = false,
     val diarizationAvailable: Boolean? = null,
     val enroll: EnrollStatus? = null,
-)
+    val profiles: List<RoomProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val layoutSupported: Boolean = false,
+    val activeLayoutName: String? = null,
+) {
+    val selectedProfile: RoomProfile? get() = profiles.firstOrNull { it.id == selectedProfileId }
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -100,6 +107,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectCamera(camera: CameraSource) {
         if (_state.value.running || _state.value.busy) return
+        _state.value.selectedProfile?.let { updateProfile(it.copy(source = camera)); return }
         AppSettings.saveCamera(getApplication(), camera)
         _state.update { it.copy(camera = camera, petsNext = if (camera == CameraSource.THERMAL) false else it.petsNext) }
     }
@@ -108,6 +116,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.running || _state.value.busy) return
         AppSettings.saveMode(getApplication(), mode)
         _state.update { it.copy(mode = mode, conversationNext = false) }
+    }
+
+    private fun saveProfiles(profiles: List<RoomProfile>, selected: String?) {
+        val old = _state.value
+        if (old.running || old.busy) return
+        val profile = profiles.firstOrNull { it.id == selected }
+        val mode = profile?.mode ?: AppSettings.savedMode(getApplication())
+        val camera = profile?.source ?: AppSettings.savedCamera(getApplication())
+        AppSettings.saveProfiles(getApplication(), profiles, profile?.id)
+        _state.update { it.copy(
+            profiles = profiles, selectedProfileId = profile?.id, mode = mode, camera = camera,
+            conversationNext = old.conversationNext && mode != AnalysisMode.LARGE_GROUP &&
+                old.selectedProfileId == profile?.id,
+            petsNext = old.petsNext && camera != CameraSource.THERMAL && old.selectedProfileId == profile?.id,
+        ) }
+    }
+
+    fun selectProfile(id: String?) = saveProfiles(_state.value.profiles, id)
+
+    fun newProfile() {
+        val s = _state.value
+        if (s.running || s.busy || s.profiles.size >= 20) return
+        var n = 1
+        while (s.profiles.any { it.name == "Konfiguration $n" }) n++
+        val profile = RoomProfile(name = "Konfiguration $n", source = s.camera)
+        saveProfiles(s.profiles + profile, profile.id)
+    }
+
+    fun updateProfile(profile: RoomProfile) {
+        val s = _state.value
+        if (profile.id != s.selectedProfileId || profile.name.isBlank() || profile.name.length > 40 ||
+            profile.name.any { it.isISOControl() } || profile.guests.size > 15) return
+        saveProfiles(s.profiles.map { if (it.id == profile.id) profile else it }, profile.id)
+    }
+
+    fun deleteProfile() {
+        val s = _state.value
+        saveProfiles(s.profiles.filterNot { it.id == s.selectedProfileId }, null)
     }
 
     fun setNotifyLevel(level: NotifyLevel) {

@@ -2,6 +2,7 @@ package se.analysapp.data
 
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.model.RoomProfile
 
 /** Svar från Pi:ns /status. Fälten är valfria eftersom pi_bridge.py kan växa. */
 data class PiStatus(
@@ -25,6 +26,8 @@ data class PiStatus(
     val petsAvailable: Boolean? = null,
     val petsActive: Boolean = false,
     val petsMessage: String = "",
+    val layoutSupported: Boolean = false,
+    val activeLayoutName: String? = null,
     val raw: String = "",
 )
 
@@ -49,7 +52,7 @@ sealed interface ApiResult<out T> {
  */
 interface PiApi {
     suspend fun status(): ApiResult<PiStatus>
-    suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean = false, conversation: Boolean = false, pets: Boolean = false): ApiResult<Unit>
+    suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean = false, conversation: Boolean = false, pets: Boolean = false, layout: RoomProfile? = null): ApiResult<Unit>
     suspend fun stop(): ApiResult<Unit>
     suspend fun enrollStart(kind: String): ApiResult<EnrollStatus>
     suspend fun enrollStatus(): ApiResult<EnrollStatus>

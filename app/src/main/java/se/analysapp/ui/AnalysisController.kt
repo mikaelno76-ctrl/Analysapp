@@ -35,7 +35,13 @@ object AnalysisController {
         if (initialized) return
         initialized = true
         AppSettings.load(context)
-        mutableState.update { it.copy(mode = AppSettings.savedMode(context), camera = AppSettings.savedCamera(context)) }
+        val profiles = AppSettings.savedProfiles(context)
+        val profile = profiles.firstOrNull { it.id == AppSettings.savedProfileId(context) }
+        mutableState.update { it.copy(
+            profiles = profiles, selectedProfileId = profile?.id,
+            mode = profile?.mode ?: AppSettings.savedMode(context),
+            camera = profile?.source ?: AppSettings.savedCamera(context),
+        ) }
     }
 
     private fun applyStatus(st: PiStatus) {
@@ -45,8 +51,10 @@ object AnalysisController {
             s.copy(
                 connection = Connection.CONNECTED,
                 running = running,
-                mode = if (running) AnalysisMode.entries.firstOrNull { it.apiValue == st.mode } ?: s.mode else s.mode,
-                camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else s.camera,
+                mode = if (running) AnalysisMode.entries.firstOrNull { it.apiValue == st.mode } ?: s.mode else s.selectedProfile?.mode ?: s.mode,
+                camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else s.selectedProfile?.source ?: s.camera,
+                layoutSupported = st.layoutSupported,
+                activeLayoutName = if (running) st.activeLayoutName else null,
                 detector = st.detector,
                 cloudEnabled = st.cloudEnabled,
                 cloudCallsToday = st.cloudCallsToday,
@@ -115,10 +123,14 @@ object AnalysisController {
                             mutableState.update { it.copy(message = "Husdjur kräver lokal djurmodell och vanlig kamera", isError = true) }
                             return@withLock
                         }
+                        if (s.selectedProfile != null && !s.layoutSupported) {
+                            mutableState.update { it.copy(message = "Uppdatera Pi:n för rumskonfigurationer eller välj standardläge", isError = true) }
+                            return@withLock
+                        }
                         LiveRepository.clearSession()
                         // Consume this choice even if the response is lost.
                         mutableState.update { it.copy(conversationNext = false, petsNext = false) }
-                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext, s.petsNext)
+                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext, s.petsNext, s.selectedProfile)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(

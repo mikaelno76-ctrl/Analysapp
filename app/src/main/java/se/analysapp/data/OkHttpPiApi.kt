@@ -9,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.model.RoomProfile
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +30,10 @@ class OkHttpPiApi(
         val conversation = json?.optJSONObject("conversation")
         val language = json?.optJSONObject("language")
         val pets = json?.optJSONObject("pets")
+        val layout = json?.optJSONObject("layout")
         PiStatus(
+            layoutSupported = layout?.optBoolean("supported") ?: false,
+            activeLayoutName = layout?.optJSONObject("active")?.str("name"),
             languageAuto = language?.optBooleanOrNull("automatic"),
             languageMessage = language?.optString("message").orEmpty(),
             petsAvailable = pets?.optBooleanOrNull("available"),
@@ -54,13 +58,14 @@ class OkHttpPiApi(
         )
     }
 
-    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean): ApiResult<Unit> {
+    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean, layout: RoomProfile?): ApiResult<Unit> {
         val json = JSONObject()
             .put("mode", mode.apiValue)
             .put("camera", camera.apiValue)
             .put("attraction", attraction)
             .put("conversation", conversation)
             .put("pets", pets)
+            .apply { layout?.let { put("layout", it.request()) } }
             .toString()
         val request = Request.Builder()
             .url("$baseUrl/start")

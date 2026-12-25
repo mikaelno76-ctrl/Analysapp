@@ -22,6 +22,7 @@ import se.analysapp.live.PersonMood
 import se.analysapp.live.PiEvent
 import se.analysapp.model.AnalysisMode
 import se.analysapp.model.CameraSource
+import se.analysapp.model.RoomProfile
 import se.analysapp.settings.NotifyLevel
 import se.analysapp.settings.NotifyDelivery
 import java.util.Locale
@@ -41,6 +42,10 @@ fun MainScreen(
     notifyLevel: NotifyLevel,
     onCamera: (CameraSource) -> Unit,
     onMode: (AnalysisMode) -> Unit,
+    onSelectProfile: (String?) -> Unit,
+    onNewProfile: () -> Unit,
+    onUpdateProfile: (RoomProfile) -> Unit,
+    onDeleteProfile: () -> Unit,
     onStartStop: () -> Unit,
     onNotifyLevel: (NotifyLevel) -> Unit,
     notifyDelivery: NotifyDelivery,
@@ -92,6 +97,23 @@ fun MainScreen(
                 fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+
+        Section("Rumskonfiguration") {
+            ProfileControls(state, locked, onSelectProfile, onNewProfile, onUpdateProfile, onDeleteProfile)
+            if (state.selectedProfile == null) {
+                AnalysisMode.entries.forEach { mode ->
+                    ModeButton(mode = mode, selected = mode == state.mode, enabled = !locked,
+                        onClick = { onMode(mode) })
+                }
+            }
+        }
+
+        Section("Kamerakälla") {
+            CameraSource.entries.forEach { cam ->
+                SelectRow(title = cam.label, subtitle = cam.description,
+                    selected = cam == state.camera, enabled = !locked, onClick = { onCamera(cam) })
+            }
         }
 
         if (events.isNotEmpty()) {
@@ -271,29 +293,6 @@ fun MainScreen(
             )
             if (state.faceEnrolled || state.voiceEnrolled) {
                 TextButton(onClick = onForgetMe) { Text("Glöm mig", color = Red) }
-            }
-        }
-
-        Section("Kamerakälla") {
-            CameraSource.entries.forEach { cam ->
-                SelectRow(
-                    title = cam.label,
-                    subtitle = cam.description,
-                    selected = cam == state.camera,
-                    enabled = !locked,
-                    onClick = { onCamera(cam) },
-                )
-            }
-        }
-
-        Section("Sammanhang") {
-            AnalysisMode.entries.forEach { mode ->
-                ModeButton(
-                    mode = mode,
-                    selected = mode == state.mode,
-                    enabled = !locked,
-                    onClick = { onMode(mode) },
-                )
             }
         }
 

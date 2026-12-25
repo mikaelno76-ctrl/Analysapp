@@ -25,6 +25,7 @@ from .nuance import interpret
 from .orient import AutoRotate
 from .persona import Persona
 from .pets import PetObserver
+from .layouts import RoomLayout
 from .recorder import SessionRecorder
 from .report import ReportWriter
 from .tracker import Track, Tracker
@@ -58,6 +59,7 @@ class Engine:
         self.mode: ModeSettings | None = None
 
         self.running = False
+        self.layout: RoomLayout | None = None
         self.attraction_enabled = False
         self.started_at: float | None = None
         self.last_error: str | None = None
@@ -69,7 +71,10 @@ class Engine:
     # ------------------------------------------------------------ styrning
 
     def start(self, mode_key: str, camera_key: str, attraction: bool = False,
-              conversation: bool = False, pets: bool = False) -> None:
+              conversation: bool = False, pets: bool = False, layout: dict | None = None) -> None:
+        plan = RoomLayout.parse(layout) if layout is not None else None
+        if plan is not None:
+            mode_key = plan.mode
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
         if conversation and not (MODES[mode_key].report_individuals and self.cfg.audio_enabled and self.cloud.enabled):
@@ -87,6 +92,7 @@ class Engine:
             raise
         with self._lock:
             self.camera, self.mode = camera, MODES[mode_key]
+            self.layout = plan
             self.attraction_enabled = attraction
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
@@ -96,7 +102,7 @@ class Engine:
         self.cloud.reset_session()
         self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
-                            conversation=conversation, pets=pets)
+                            conversation=conversation, pets=pets, layout=plan.summary() if plan else None)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -114,6 +120,7 @@ class Engine:
                 self.camera.close()
                 was_running = True
             self.camera = None
+            self.layout = None
             self.running = False
             self.attraction_enabled = False
             self.pets_active = False
@@ -131,6 +138,7 @@ class Engine:
             active = self.running and self.camera is not None
             return {
                 "running": self.running,
+                "layout": {"supported": True, "active": self.layout.summary() if active and self.layout else None},
                 "attraction": bool(active and self.attraction_enabled),
                 "mode": self.mode.key if self.mode and active else None,
                 "camera": self.camera.key if active else None,
@@ -223,6 +231,7 @@ class Engine:
                 if self.camera:
                     self.camera.close()
                 self.camera, self.running = None, False
+                self.layout = None
                 self.attraction_enabled = False
             self.events.emit("varning", "error", "Analysen avbröts", failure)
             self._finish_session("fel: " + failure)
