@@ -27,6 +27,7 @@ object AnalysisController {
     internal val mutableState = MutableStateFlow(UiState())
     val state = mutableState.asStateFlow()
     val appVisible = MutableStateFlow(false)
+    val audioLabVisible = MutableStateFlow(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Mutex()
     private var initialized = false

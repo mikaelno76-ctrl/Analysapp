@@ -30,11 +30,14 @@ import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from bridge.analyzer import Engine
+from bridge import audio_lab
+from pathlib import Path
+from starlette.concurrency import run_in_threadpool
 from bridge.cameras import CAMERAS, CameraError, list_video_devices
 from bridge.config import load_config
 from bridge.modes import MODES
@@ -81,6 +84,8 @@ def start(req: StartRequest):
         raise HTTPException(400, f"Okänt läge '{req.mode}'. Giltiga: {', '.join(MODES)}")
     if req.camera not in CAMERAS:
         raise HTTPException(400, f"Okänd kamera '{req.camera}'. Giltiga: {', '.join(CAMERAS)}")
+    if not audio_lab.LAB_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Ljudlabbet arbetar – vänta tills det är klart")
     try:
         engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout)
     except (CameraError, ValueError) as e:
@@ -88,6 +93,8 @@ def start(req: StartRequest):
     except Exception as e:  # noqa: BLE001
         log.exception("Start misslyckades")
         raise HTTPException(500, f"Kunde inte starta: {e}") from e
+    finally:
+        audio_lab.LAB_LOCK.release()
     return {"message": "Startad", "state": engine.status()}
 
 
@@ -95,6 +102,32 @@ def start(req: StartRequest):
 def stop():
     engine.stop()
     return {"message": "Stoppad", "state": engine.status()}
+
+
+@app.post("/audio-lab/analyze")
+async def analyze_audio_lab(request: Request, expected: int = 0, threshold: float = .7, hailo: bool = True):
+    if request.headers.get("X-Audio-Lab-Consent") != "yes":
+        raise HTTPException(400, "Alla deltagare måste ha godkänt testet")
+    if not audio_lab.LAB_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Ett ljudtest pågår redan")
+    try:
+        if engine.running:
+            raise HTTPException(409, "Stoppa ordinarie analys före ljudlabbet")
+        data = bytearray()
+        async for part in request.stream():
+            if len(data) + len(part) > audio_lab.MAX_BYTES:
+                raise HTTPException(413, "Max 120 sekunder ljud")
+            data.extend(part)
+        try:
+            return await run_in_threadpool(audio_lab.analyze, bytes(data),
+                Path.home() / "hailo-audio-test", expected, threshold, hailo and cfg.use_hailo)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            log.exception("Ljudlabbet misslyckades")
+            raise HTTPException(500, "Ljudanalysen misslyckades; kontrollera Pi-loggen") from exc
+    finally:
+        audio_lab.LAB_LOCK.release()
 
 
 @app.get("/latest")

@@ -32,6 +32,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".ui.AudioLabActivity" android:exported="false" android:screenOrientation="portrait" />
+
         <service
             android:name=".live.LiveMonitorService"
             android:exported="false"

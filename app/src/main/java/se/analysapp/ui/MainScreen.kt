@@ -51,6 +51,7 @@ fun MainScreen(
     notifyDelivery: NotifyDelivery,
     onNotifyDelivery: (NotifyDelivery) -> Unit,
     onWatchTest: () -> Unit,
+    onOpenAudioLab: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenPreview: () -> Unit,
     audioEnabled: Boolean,
@@ -97,6 +98,10 @@ fun MainScreen(
                 fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+
+        OutlinedButton(onClick = onOpenAudioLab, enabled = !locked && state.connection == Connection.CONNECTED, modifier = Modifier.fillMaxWidth()) {
+            Text("Ljudlabb – frivilligt grupptest")
         }
 
         Section("Rumskonfiguration") {

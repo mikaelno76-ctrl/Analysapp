@@ -335,3 +335,17 @@ sekunderna före testet. Om klockan inte reagerar, prova Klocka +.
 Ingen egen Garmin-app eller Pi-ändring krävs. Android och klockan bestämmer
 den slutliga visningen och vibrationens längd; detta är en speglad
 Androidavisering, inte direkt kommunikation med klockan.
+
+## Experimentellt ljudlabb (feature/advanced-audio)
+
+Stanna ordinarie analys och öppna **Ljudlabb – frivilligt grupptest** i appen. Alla deltagare måste vara med på testet. Inspelningen sker bara på den synliga testskärmen, max 120 s. Vid stopp skickas PCM till Pi:n för lokal offlineanalys. Ingen kamera, molnmodell, röstregistrering eller koppling till riktiga namn används i ljudlabbet. Tillfällig ljudfil tas bort efter talaranalysen; rapporten visas i appen och kan rensas. Undvik att samla känsliga samtal.
+
+På Pi:n (som samma användare som kör pi-bridge):
+
+```bash
+cd ~/Analysapp
+bash pi/setup_audio_lab.sh
+sudo systemctl restart pi-bridge
+```
+
+Skriptet återanvänder modellerna under `~/hailo-audio-test` från tidigare tester. Inga Hailo-drivrutiner uppgraderas. Om modellen saknas laddas den ner. För test: Auto (0), gräns 0,7; alternativt ange ett känt antal 1–8 talare. Högre klustringsgräns kan slå ihop olika talare. YAMNet använder Pi-tjänstens befintliga delade Hailo-enhet; om det misslyckas är CPU-talaranalysen fortfarande tillgänglig. Hailo-ljudhändelsernas råvärden är inte sannolikheter. Uppskattat överlapp kan missas; det är inte separata ljudspår. Akustiska mått beräknas på segment utan detekterat överlapp, och taltempo är en grov indikator. Testa olika ljud, avstånd och språk. Modellerna har tidigare testats separat på Pi, men den nya integrationen behöver praktisk verifiering. Ordinarie appfunktioner är oförändrade.

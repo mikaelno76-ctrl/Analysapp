@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
                     notifyDelivery = notifyDelivery,
                     onNotifyDelivery = viewModel::setNotifyDelivery,
                     onWatchTest = ::onWatchTest,
+                    onOpenAudioLab = { startActivity(Intent(this, se.analysapp.ui.AudioLabActivity::class.java)) },
                     onOpenLogs = { openInBrowser("/logs") },
                     onOpenPreview = { openInBrowser("/preview.jpg") },
                     audioEnabled = audioEnabled,

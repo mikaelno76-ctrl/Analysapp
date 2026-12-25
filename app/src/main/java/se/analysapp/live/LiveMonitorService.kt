@@ -48,7 +48,7 @@ class LiveMonitorService : Service() {
         val ws = BuildConfig.PI_BASE_URL.replaceFirst("http", "ws")
         audio = AudioStreamer(this, ws + "/audio", scope)
         floating = FloatingControl(this) {
-            if (!AnalysisController.state.value.busy) AnalysisController.toggle(this, fromActivity = false)
+            if (!AnalysisController.audioLabVisible.value && !AnalysisController.state.value.busy) AnalysisController.toggle(this, fromActivity = false)
         }
         socket = LiveSocket(ws + "/ws", scope, { json -> scope.launch { handle(json) } }) { connected ->
             scope.launch { LiveRepository.setConnected(connected && streaming) }
@@ -58,6 +58,7 @@ class LiveMonitorService : Service() {
             combine(AnalysisController.state, AppSettings.overlayEnabled, AppSettings.audioEnabled,
                 AnalysisController.appVisible, AppSettings.notifyDelivery) { _, _, _, _, _ -> Unit }.collect { sync() }
         }
+        scope.launch { AnalysisController.audioLabVisible.collect { sync() } }
         scope.launch {
             while (isActive) {
                 AnalysisController.refresh()
@@ -88,7 +89,7 @@ class LiveMonitorService : Service() {
         val s = AnalysisController.state.value
         val overlayAllowed = AppSettings.overlayEnabled.value && Settings.canDrawOverlays(this)
         if (AppSettings.overlayEnabled.value && !overlayAllowed) AppSettings.setOverlayEnabled(this, false)
-        if (overlayAllowed && !AnalysisController.appVisible.value) {
+        if (overlayAllowed && !AnalysisController.appVisible.value && !AnalysisController.audioLabVisible.value) {
             if (!floating.show(s)) {
                 AppSettings.setOverlayEnabled(this, false)
                 Toast.makeText(this, "Kunde inte visa flytande knapp", Toast.LENGTH_SHORT).show()
