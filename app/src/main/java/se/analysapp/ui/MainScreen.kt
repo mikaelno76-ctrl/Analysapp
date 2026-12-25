@@ -60,6 +60,7 @@ fun MainScreen(
     onAttraction: (Boolean) -> Unit,
     onConversation: (Boolean) -> Unit,
     onPets: (Boolean) -> Unit,
+    onLocalTest: (Boolean) -> Unit,
     overlayEnabled: Boolean,
     onOverlay: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
@@ -84,6 +85,18 @@ fun MainScreen(
             LivePanel(live)
         }
 
+        if (state.localTestSupported) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = if (state.running) state.localTestActive else state.localTestNext,
+                    onCheckedChange = onLocalTest, enabled = !locked)
+                Column(Modifier.weight(1f)) {
+                    Text("Lokalt helhetstest · alla deltagare samtycker", color = Color.White, fontSize = 16.sp)
+                    Text("Kamera + röstobservationer + ljudhändelser. Ingen moln-AI, ingen profilinlärning. " +
+                        "Avslutas om appen lämnas. Anonyma testmått sparas i Pi-loggen.", color = Muted, fontSize = 13.sp)
+                }
+            }
+            if (state.localTestActive) Text("● HELHETSTEST PÅGÅR", color = Red, fontWeight = FontWeight.Bold)
+        }
         StartStopButton(
             running = state.running,
             busy = state.busy,
@@ -408,6 +421,24 @@ private fun LivePanel(a: LiveAnalysis) {
             return@Column
         }
 
+        if (a.liveAcoustic != null) {
+            Text("Lokalt helhetstest", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Text("${a.peopleCount} synliga bildspår · ${fmt(a.fps)} fps", color = Muted)
+            if (a.peopleCount == 0) Text("Inga ansikten syns – ljudanalysen fortsätter", color = Amber)
+            else Text(a.persons.joinToString(" · ") { it.label }, color = Muted)
+            AudioRows(a)
+            val info = a.liveAcoustic
+            Text(info.optString("status"), color = Color.White)
+            Text("Färdiga fönster: ${info.optInt("completed")} · överhoppade: ${info.optInt("dropped")}", color = Muted)
+            info.optJSONObject("latest")?.let { w ->
+                Text("Senaste 20 s: ${w.optInt("speakers")} talargrupper · uppskattat överlapp ${w.optDouble("overlap_s")} s", color = Color.White)
+                Text("Ljudmodell: ${w.optString("sound_status")} · ${w.optDouble("processing_s")} s beräkning", color = Muted)
+                val sounds = w.optJSONObject("sounds")
+                if (sounds != null) Text(sounds.keys().asSequence().joinToString(" · ") { k -> "$k (${sounds.optInt(k)})" }, color = Muted)
+            }
+            Text("Talargrupper i 20 s-fönster och löpande röst-ID är separata uppskattningar. Ingen översättning av djurs läten.", color = Muted, fontSize = 12.sp)
+            return@Column
+        }
         val g = a.group
         if (g == null) {
             Text(
@@ -450,7 +481,7 @@ private fun AudioRows(a: LiveAnalysis) {
         HorizontalDivider(color = Color(0xFF2A2F37))
         Text("Röster · uppskattad taltid", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         a.speakers.forEach { sp ->
-            val linked = sp.faceId?.takeIf { it != 0 }?.let { " · Person $it" } ?: ""
+            val linked = sp.faceId?.takeIf { it != 0 }?.let { if (a.liveAcoustic != null) " · möjligt bildspår $it" else " · Person $it" } ?: ""
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(sp.label + linked, color = Color.White, modifier = Modifier.weight(1f), fontSize = 15.sp)
                 Text("${pct(sp.share)} · ${sp.seconds.toInt()} s", color = Color.White, fontSize = 13.sp)

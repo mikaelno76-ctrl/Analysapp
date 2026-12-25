@@ -48,7 +48,7 @@ class LiveMonitorService : Service() {
         val ws = BuildConfig.PI_BASE_URL.replaceFirst("http", "ws")
         audio = AudioStreamer(this, ws + "/audio", scope)
         floating = FloatingControl(this) {
-            if (!AnalysisController.audioLabVisible.value && !AnalysisController.state.value.busy) AnalysisController.toggle(this, fromActivity = false)
+            if (!AnalysisController.audioLabVisible.value && !AnalysisController.state.value.localTestNext && !AnalysisController.state.value.localTestActive && !AnalysisController.state.value.busy) AnalysisController.toggle(this, fromActivity = false)
         }
         socket = LiveSocket(ws + "/ws", scope, { json -> scope.launch { handle(json) } }) { connected ->
             scope.launch { LiveRepository.setConnected(connected && streaming) }
@@ -89,7 +89,7 @@ class LiveMonitorService : Service() {
         val s = AnalysisController.state.value
         val overlayAllowed = AppSettings.overlayEnabled.value && Settings.canDrawOverlays(this)
         if (AppSettings.overlayEnabled.value && !overlayAllowed) AppSettings.setOverlayEnabled(this, false)
-        if (overlayAllowed && !AnalysisController.appVisible.value && !AnalysisController.audioLabVisible.value) {
+        if (overlayAllowed && !AnalysisController.appVisible.value && !AnalysisController.audioLabVisible.value && !s.localTestActive && !s.localTestNext) {
             if (!floating.show(s)) {
                 AppSettings.setOverlayEnabled(this, false)
                 Toast.makeText(this, "Kunde inte visa flytande knapp", Toast.LENGTH_SHORT).show()
@@ -106,7 +106,7 @@ class LiveMonitorService : Service() {
             socket.stop()
             LiveRepository.setConnected(false)
         }
-        if (active && AppSettings.audioEnabled.value && micReady && audio.hasPermission()) audio.start()
+        if (active && (!s.localTestActive || AnalysisController.appVisible.value) && AppSettings.audioEnabled.value && micReady && audio.hasPermission()) audio.start()
         else audio.stop()
 
         val title = when {

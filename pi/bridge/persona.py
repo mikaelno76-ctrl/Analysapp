@@ -15,6 +15,7 @@ from .audio import SR, AudioHub, ToneBaseline, Utterance, prosody
 from .cloud import CloudAdvisor
 from .conversation import Conversation
 from .languages import LanguageTracker
+from .live_acoustic import LiveAcoustic
 from .config import Config
 from .diarization import FaceActivity, SpeakerRegistry
 from .emotion import VALENCE, summarize
@@ -44,6 +45,9 @@ class Persona:
         self.conversation = None
         self.languages = LanguageTracker()
         self.diarization = False
+        self.local_test = False
+        self.live_acoustic = None
+        self.visible_tracks = set()
         self.speakers = self._new_speakers()
         self.face_activity = FaceActivity()
         self._patches = {}
@@ -72,10 +76,13 @@ class Persona:
         return SpeakerRegistry(self.cfg.speaker_match_threshold, self.cfg.speaker_new_below,
                                self.cfg.speaker_match_margin, self.cfg.speaker_max_guests)
 
-    def start_session(self, individuals: bool = True, conversation: bool = False) -> None:
+    def start_session(self, individuals: bool = True, conversation: bool = False, local_test: bool = False) -> None:
         with self._session_lock:
             self.active = False
-            self.diarization = bool(individuals and self.cfg.speaker_diarization and self.voice_embedder)
+            self.local_test = local_test
+            self.visible_tracks = set()
+            self.live_acoustic = LiveAcoustic(self.cfg.use_hailo) if local_test else None
+            self.diarization = bool((individuals or local_test) and self.cfg.speaker_diarization and self.voice_embedder)
             self.generation = self.audio.reset_session(self.diarization)
             self.speakers = self._new_speakers()
             self.face_activity = FaceActivity()
@@ -99,7 +106,13 @@ class Persona:
             self.generation = self.audio.reset_session()
             if self.enroll["collecting"] == "face":
                 self.enroll.update(collecting=None, message="Avbrutet – analysen stoppades")
-            summary = self.relations.session_summary()
+            summary = self.relations.session_summary() if not self.local_test else {}
+            if self.live_acoustic:
+                summary["live_acoustic"] = self.live_acoustic.snapshot()
+                self.live_acoustic.close()
+                self.live_acoustic = None
+            self.local_test = False
+            self.visible_tracks = set()
             if self.diarization:
                 summary["speakers"] = self.speakers.summary()
             # Guest voice vectors and visual history never survive the session.
@@ -119,6 +132,12 @@ class Persona:
 
     def process_faces(self, frame, now: float, visible: list[Track]) -> None:
         """Ger varje ansikte ett stabilt nummer och känner igen dig. Max 2 vektorer per bildruta."""
+        if self.local_test:
+            for t in visible:
+                t.identity = t.id
+            with self._session_lock:
+                self.visible_tracks = {t.id for t in visible}
+            return
         if self.enroll["collecting"] == "face":
             self._collect_face(frame, now, visible)
         if not self.face_embedder:
@@ -152,7 +171,7 @@ class Persona:
                     t.identity = t.identity or t.id
 
     def observe_mouths(self, frame, now, visible):
-        if not self.diarization or not self.face_embedder or not self.audio.status()["receiving"] or now - self._last_mouth_sample < 0.12:
+        if not self.diarization or (not self.face_embedder and not self.local_test) or not self.audio.status()["receiving"] or now - self._last_mouth_sample < 0.12:
             return
         self._last_mouth_sample = now
         samples = {}
@@ -192,6 +211,13 @@ class Persona:
     def audio_snapshot(self, now):
         with self._session_lock:
             self.tick_speech_age()
+            if self.local_test:
+                speakers = self.speakers.summary() if self.diarization else []
+                for voice in speakers:
+                    if voice['face_id'] not in self.visible_tracks:
+                        voice['face_id'] = None
+                return {"me": None, "speech": None, "talk": {"speakers": speakers},
+                        "live_acoustic": self.live_acoustic.snapshot() if self.live_acoustic else None}
             if now - self._rel_cache[0] > 1:
                 self._rel_cache = (now, self.relations.summary(now))
             rel = self._rel_cache[1]
@@ -270,6 +296,8 @@ class Persona:
             personal = self.diarization and u.speaker_key != "okänd"
             if self.diarization and u.speaker_key == "okänd":
                 u.tone = {"label": "okänd talare", "arousal": 0.0, "baseline_n": 0}
+            elif self.local_test:
+                u.tone = {"label": "akustiskt mått", "arousal": 0.0, "baseline_n": 0}
             else:
                 tone_key = u.speaker_key if personal else u.speaker
                 u.tone = self.tone.setdefault(tone_key, ToneBaseline()).describe(u.prosody, personal_only=personal)
@@ -279,9 +307,20 @@ class Persona:
                     u.face_id = 0 if candidate == 0 else None
                 else:
                     linked = self.speakers.link(u.speaker_key, candidate)
-                    u.face_id = linked if candidate is None or candidate == linked else None
+                    u.face_id = linked if (candidate == linked or (candidate is None and not self.local_test)) else None
                 if u.face_id is not None and u.face_id == candidate:
                     u.face_valence = self.face_activity.valence(u.face_id, u.start, u.end)
+            if self.local_test:
+                # No transcription, cloud, persistent profile, or emotion inference in the test.
+                key = u.speaker_key
+                seconds = len(pcm) / SR
+                self.speakers.record(key, seconds, "akustiskt mått")
+                self._record({"type": "speech", "speaker_id": key,
+                              "speaker_label": self.speakers.label(key), "speaker_status": u.speaker_status,
+                              "duration": round(u.duration, 2), "voiced_seconds": round(seconds, 2),
+                              "prosody": u.prosody if key != "okänd" else None,
+                              "face_id": u.face_id if u.face_id in self.visible_tracks else None})
+                return
         if self.transcriber:
             self.transcriber.retry_if_needed()
         if self.transcriber and self.transcriber.ready:
@@ -302,7 +341,7 @@ class Persona:
             return "okänd", None
         if emb is None:
             return "okänd", None
-        score = self.profile.voice_score(emb, self.voice_embedder.name)
+        score = None if self.local_test else self.profile.voice_score(emb, self.voice_embedder.name)
         if self.diarization:
             u.speaker_key, score, u.speaker_status = self.speakers.identify(
                 emb, score, self.cfg.voice_match_threshold)
@@ -409,6 +448,8 @@ class Persona:
     # ------------------------------------------------------------ inlärning
 
     def enroll_start(self, kind: str, running: bool) -> None:
+        if self.local_test:
+            raise ValueError("Profilinlärning är avstängd i lokalt helhetstest")
         if kind == "face":
             if not running:
                 raise ValueError("Starta analysen först och titta in i kameran")
@@ -481,6 +522,11 @@ class Persona:
                 "face": bool(self.profile.face), "voice": bool(self.profile.voice),
                 "face_model": self.face_embedder.name if self.face_embedder else None,
                 "voice_model": self.voice_embedder.name if self.voice_embedder else None}
+
+    def feed_live_audio(self, data):
+        lab = self.live_acoustic
+        if self.active and lab is not None:
+            lab.feed(data)
 
     def status(self) -> dict:
         context = self.conversation

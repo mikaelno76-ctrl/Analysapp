@@ -67,6 +67,8 @@ class StartRequest(BaseModel):
     conversation: bool = False
     pets: bool = False
     layout: dict | None = None
+    local_test: bool = False
+    test_consent: bool = False
 
 
 class EnrollRequest(BaseModel):
@@ -80,6 +82,8 @@ def status():
 
 @app.post("/start")
 def start(req: StartRequest):
+    if req.local_test and not req.test_consent:
+        raise HTTPException(400, "Alla deltagare måste godkänna helhetstestet")
     if req.mode not in MODES:
         raise HTTPException(400, f"Okänt läge '{req.mode}'. Giltiga: {', '.join(MODES)}")
     if req.camera not in CAMERAS:
@@ -87,7 +91,7 @@ def start(req: StartRequest):
     if not audio_lab.LAB_LOCK.acquire(blocking=False):
         raise HTTPException(409, "Ljudlabbet arbetar – vänta tills det är klart")
     try:
-        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout)
+        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout, req.local_test)
     except (CameraError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001
@@ -168,7 +172,9 @@ async def audio(websocket: WebSocket):
     log.info("Mikrofonen i appen är ansluten")
     try:
         while True:
-            hub.feed(await websocket.receive_bytes())
+            data = await websocket.receive_bytes()
+            hub.feed(data)
+            engine.persona.feed_live_audio(data)
     except (WebSocketDisconnect, RuntimeError, KeyError):
         pass
     finally:

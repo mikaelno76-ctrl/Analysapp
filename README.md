@@ -349,3 +349,13 @@ sudo systemctl restart pi-bridge
 ```
 
 Skriptet återanvänder modellerna under `~/hailo-audio-test` från tidigare tester. Inga Hailo-drivrutiner uppgraderas. Om modellen saknas laddas den ner. För test: Auto (0), gräns 0,7; alternativt ange ett känt antal 1–8 talare. Högre klustringsgräns kan slå ihop olika talare. YAMNet använder Pi-tjänstens befintliga delade Hailo-enhet; om det misslyckas är CPU-talaranalysen fortfarande tillgänglig. Hailo-ljudhändelsernas råvärden är inte sannolikheter. Uppskattat överlapp kan missas; det är inte separata ljudspår. Akustiska mått beräknas på segment utan detekterat överlapp, och taltempo är en grov indikator. Testa olika ljud, avstånd och språk. Modellerna har tidigare testats separat på Pi, men den nya integrationen behöver praktisk verifiering. Ordinarie appfunktioner är oförändrade.
+
+
+### Lokalt helhetstest (feature/live-acoustic-test)
+
+Uppdatera både APK och Pi till denna gren. Kör `bash pi/setup_audio_lab.sh` som tjänstens användare före omstart av pi-bridge. Välj vanlig kamera och aktivera ljud. Med informerade frivilliga deltagare, markera **Lokalt helhetstest** och tryck på ordinarie START. Samtycke behövs för varje session. Appen måste vara synlig; lämnar du den stoppas testet.
+
+- Löpande anonyma röstobservationer och tillfälliga bildspår. Bildspår och röstgrupper är inte identiteter; en möjlig koppling visas först efter upprepade ledtrådar från munrörelser. Ett bildspår kan bytas efter mörker utan att röstgruppen måste bytas.
+- Sherpa CPU analyserar 20 sekunder långa ljudfönster; Hailo-8 används för ljudhändelser när modellen och hårdvaran är tillgängliga. Fönstrens talargrupper är lokala och inte samma som löpande röst-ID. Kö på högst ett väntande fönster; överhoppade fönster visas. Pågående beräkning kan avslutas efter stopp, men resultatet publiceras inte. Ofullständiga fönster kastas. Ingen fysisk källseparering eller ny brusreducering.
+- Ljudhändelser som skall är klassificeringar, inte översättning. Visuell djurdetektion används om den redan är installerad.
+- Ingen molnanalys, transkription, känslo-/attraktionsanalys eller sparade biometriska profiler i testläget. Pi-loggen innehåller testmått, inte sparade ljud- eller bildfiler; temporär WAV tas bort efter modellkörning. Kameraavbrott som orsakar drivrutinsfel stoppar sessionen. Svart bild utan drivrutinsfel gör inte det.

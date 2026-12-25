@@ -32,6 +32,8 @@ class OkHttpPiApi(
         val pets = json?.optJSONObject("pets")
         val layout = json?.optJSONObject("layout")
         PiStatus(
+            localTestSupported = json?.optJSONObject("local_test")?.optBoolean("supported") ?: false,
+            localTestActive = json?.optJSONObject("local_test")?.optBoolean("active") ?: false,
             layoutSupported = layout?.optBoolean("supported") ?: false,
             activeLayoutName = layout?.optJSONObject("active")?.str("name"),
             languageAuto = language?.optBooleanOrNull("automatic"),
@@ -58,13 +60,15 @@ class OkHttpPiApi(
         )
     }
 
-    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean, layout: RoomProfile?): ApiResult<Unit> {
+    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean, layout: RoomProfile?, localTest: Boolean): ApiResult<Unit> {
         val json = JSONObject()
             .put("mode", mode.apiValue)
             .put("camera", camera.apiValue)
             .put("attraction", attraction)
             .put("conversation", conversation)
             .put("pets", pets)
+            .put("local_test", localTest)
+            .put("test_consent", localTest)
             .apply { layout?.let { put("layout", it.request()) } }
             .toString()
         val request = Request.Builder()

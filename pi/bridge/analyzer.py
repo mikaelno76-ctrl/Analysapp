@@ -51,6 +51,7 @@ class Engine:
         self.persona = Persona(cfg, self.events, self.recorder, self.cloud)
         self.pets = PetObserver(cfg.model_path("pet_deploy.prototxt").parent)
         self.pets_active = False
+        self.local_test = False
 
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -71,12 +72,20 @@ class Engine:
     # ------------------------------------------------------------ styrning
 
     def start(self, mode_key: str, camera_key: str, attraction: bool = False,
-              conversation: bool = False, pets: bool = False, layout: dict | None = None) -> None:
+              conversation: bool = False, pets: bool = False, layout: dict | None = None,
+              local_test: bool = False) -> None:
         plan = RoomLayout.parse(layout) if layout is not None else None
         if plan is not None:
             mode_key = plan.mode
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
+        if local_test:
+            if camera_key == "thermal_cam" or not self.cfg.audio_enabled:
+                raise ValueError("Helhetstest kräver vanlig kamera och ljud")
+            if self.persona.enroll["collecting"]:
+                raise ValueError("Avsluta profilinlärningen först")
+            attraction = conversation = False
+            pets = self.pets.net is not None
         if conversation and not (MODES[mode_key].report_individuals and self.cfg.audio_enabled and self.cloud.enabled):
             raise ValueError("AI-samtalsminne kräver dialog eller möte, ljud och en aktiv molnnyckel")
         if pets and (self.pets.net is None or camera_key == "thermal_cam"):
@@ -94,15 +103,16 @@ class Engine:
             self.camera, self.mode = camera, MODES[mode_key]
             self.layout = plan
             self.attraction_enabled = attraction
+            self.local_test = local_test
             self.running, self.started_at, self.last_error = True, time.time(), None
             self.latest, self.preview_jpeg, self.fps = None, None, 0.0
         self.pets_active = pets
         self.pets.reset()
         self.alerts.reset()
         self.cloud.reset_session()
-        self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation)
+        self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation, local_test=local_test)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
-                            conversation=conversation, pets=pets, layout=plan.summary() if plan else None)
+                            conversation=conversation, pets=pets, layout=plan.summary() if plan else None, local_test=local_test)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -138,6 +148,7 @@ class Engine:
             active = self.running and self.camera is not None
             return {
                 "running": self.running,
+                "local_test": {"supported": True, "active": active and self.local_test},
                 "layout": {"supported": True, "active": self.layout.summary() if active and self.layout else None},
                 "attraction": bool(active and self.attraction_enabled),
                 "mode": self.mode.key if self.mode and active else None,
@@ -152,7 +163,7 @@ class Engine:
                 "event_seq": self.events.last_seq,
                 "pets": {"available": self.pets.net is not None, "active": active and self.pets_active,
                          "message": self.pets.message if active and self.pets_active else self.pets.error or ""},
-                "cloud": {"enabled": self.cloud.enabled, "providers": self.cloud.providers,
+                "cloud": {"enabled": self.cloud.enabled and not self.local_test, "providers": self.cloud.providers,
                           "calls_today": self.cloud.usage["calls_today"]},
                 **self.persona.status(),
             }
@@ -173,11 +184,20 @@ class Engine:
 
         while not self._stop.is_set():
             t_start = time.monotonic()
+            if self.local_test and self.started_at and time.time() - self.started_at > 20 and not self.persona.audio.status()["receiving"]:
+                failure = "Helhetstest stoppat: mikrofonanslutning saknas"
+                break
             try:
                 frame = camera.read()
-                if frame is None:
+                if frame is None and not self.local_test:
                     continue
-                if camera.is_thermal:
+                if frame is None:
+                    tracker.update([])
+                    self.persona.process_faces(None, time.monotonic(), [])
+                    self.persona.observe_mouths(None, time.monotonic(), [])
+                    result, drawn = {"kind": "faces", "people_count": 0, "group": None, "persons": [],
+                                     **self.persona.audio_snapshot(time.monotonic())}, None
+                elif camera.is_thermal:
                     result, drawn = self._analyze_thermal(frame, thermal_history)
                     result.update(self.persona.audio_snapshot(time.monotonic()))
                 else:
@@ -208,7 +228,7 @@ class Engine:
             result.update(type="analysis", mode=mode.key, camera=camera.key, detector=self.detector.name,
                           fps=round(self.fps, 1), time=round(time.time(), 2))
             preview = None
-            if now - last_preview > 0.2:
+            if drawn is not None and now - last_preview > 0.2:
                 last_preview = now
                 ok, buf = cv2.imencode(".jpg", drawn, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 preview = buf.tobytes() if ok else None
@@ -218,6 +238,8 @@ class Engine:
                 self.latest = result
                 if preview:
                     self.preview_jpeg = preview
+                elif drawn is None:
+                    self.preview_jpeg = None
             self.recorder.record(result)
 
             sleep = frame_interval - (time.monotonic() - t_start)
@@ -240,6 +262,7 @@ class Engine:
         summary, conversation = self.persona.stop_session()
         self.recorder.stop(reason, summary)
         self.reports.write_later(self.recorder.path, conversation)
+        self.local_test = False
 
     # ------------------------------------------------------- ansikten/känslor
 
@@ -248,9 +271,17 @@ class Engine:
         now = time.monotonic()
         faces = [f for f in self.detector.detect(frame) if f.size >= mode.min_face_px]
         faces.sort(key=lambda f: f.size, reverse=True)
-        faces = faces[: mode.max_faces]
+        faces = faces[: (max(8, mode.max_faces) if self.local_test else mode.max_faces)]
         visible = tracker.update(faces)
 
+        if self.local_test:
+            self.persona.process_faces(frame, now, visible)
+            self.persona.observe_mouths(frame, now, visible)
+            persons = [{"id": t.id, "label": f"Bildspår {t.id}", "is_me": False,
+                        "box": [round(v / d, 4) for v, d in zip(t.face.box, (w,h,w,h))]}
+                       for t in visible]
+            return {"kind": "faces", "people_count": len(visible), "group": None,
+                    "persons": persons, "local_test": True, **self.persona.audio_snapshot(now)}, self._draw_faces(frame, visible, None)
         if self.emotion:
             for t in visible:
                 t.frames_since_emotion += 1

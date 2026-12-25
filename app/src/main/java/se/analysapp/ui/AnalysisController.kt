@@ -55,6 +55,9 @@ object AnalysisController {
                 mode = if (running) AnalysisMode.entries.firstOrNull { it.apiValue == st.mode } ?: s.mode else s.selectedProfile?.mode ?: s.mode,
                 camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else s.selectedProfile?.source ?: s.camera,
                 layoutSupported = st.layoutSupported,
+                localTestSupported = st.localTestSupported,
+                localTestActive = running && st.localTestActive,
+                localTestNext = !running && s.localTestNext,
                 activeLayoutName = if (running) st.activeLayoutName else null,
                 detector = st.detector,
                 cloudEnabled = st.cloudEnabled,
@@ -92,6 +95,22 @@ object AnalysisController {
         }
     }
 
+    fun leaveLocalTest() {
+        mutableState.update { it.copy(localTestNext = false) }
+        if (!mutableState.value.localTestActive) return
+        scope.launch {
+            lock.withLock {
+                if (mutableState.value.localTestActive) {
+                    api.stop()
+                    when (val fresh = api.status()) {
+                        is ApiResult.Ok -> applyStatus(fresh.value)
+                        is ApiResult.Error -> mutableState.update { it.copy(connection = Connection.DISCONNECTED) }
+                    }
+                }
+            }
+        }
+    }
+
     /** Called on the main thread. Verify actual Pi state before deciding which command to send. */
     fun toggle(context: Context, fromActivity: Boolean) {
         if (mutableState.value.busy) return
@@ -114,13 +133,18 @@ object AnalysisController {
                     applyStatus(status.value)
                     val s = mutableState.value
                     val result = if (s.running) api.stop() else {
-                        if (s.conversationNext && (s.conversationAvailable != true ||
+                        if (s.localTestNext && (!fromActivity || !appVisible.value || !s.localTestSupported ||
+                                !AppSettings.audioEnabled.value || s.camera == CameraSource.THERMAL)) {
+                            mutableState.update { it.copy(message = "Helhetstest kräver synlig app, mikrofon, vanlig kamera och ny Pi-version", isError = true) }
+                            return@withLock
+                        }
+                        if (!s.localTestNext && s.conversationNext && (s.conversationAvailable != true ||
                                 !AppSettings.audioEnabled.value || s.mode == AnalysisMode.LARGE_GROUP)) {
                             mutableState.update { it.copy(message = "Kontrollera Pi-version, ljud och molnnyckel",
                                 isError = true) }
                             return@withLock
                         }
-                        if (s.petsNext && (s.petsAvailable != true || s.camera == CameraSource.THERMAL)) {
+                        if (!s.localTestNext && s.petsNext && (s.petsAvailable != true || s.camera == CameraSource.THERMAL)) {
                             mutableState.update { it.copy(message = "Husdjur kräver lokal djurmodell och vanlig kamera", isError = true) }
                             return@withLock
                         }
@@ -130,17 +154,20 @@ object AnalysisController {
                         }
                         LiveRepository.clearSession()
                         // Consume this choice even if the response is lost.
-                        mutableState.update { it.copy(conversationNext = false, petsNext = false) }
-                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value, s.conversationNext, s.petsNext, s.selectedProfile)
+                        mutableState.update { it.copy(conversationNext = false, petsNext = false, localTestNext = false) }
+                        api.start(s.mode, s.camera, AppSettings.attractionEnabled.value && !s.localTestNext,
+                            s.conversationNext && !s.localTestNext, s.petsNext && !s.localTestNext, s.selectedProfile, s.localTestNext)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(
                             running = !s.running, connection = Connection.CONNECTED,
+                            localTestActive = !s.running && s.localTestNext,
                             message = if (s.running) "Analysen stoppad" else "Startad: ${s.mode.label} · ${s.camera.label}",
                             isError = false,
                         ) }
                         is ApiResult.Error -> mutableState.update { it.copy(message = result.message, isError = true) }
                     }
+                    if (!s.running && s.localTestNext && !appVisible.value) api.stop()
                     // If response was lost, verify status before the next button state is shown.
                     when (val fresh = api.status()) {
                         is ApiResult.Ok -> applyStatus(fresh.value)

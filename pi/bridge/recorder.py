@@ -45,7 +45,7 @@ class SessionRecorder:
     # ------------------------------------------------------------- session
 
     def start(self, mode: str, camera: str, device: str, attraction: bool = False,
-              conversation: bool = False, pets: bool = False, layout: dict | None = None) -> None:
+              conversation: bool = False, pets: bool = False, layout: dict | None = None, local_test: bool = False) -> None:
         self.stop("ny session")
         now = datetime.now()
         day = self.root / now.strftime("%Y-%m-%d")
@@ -60,6 +60,7 @@ class SessionRecorder:
             self._started = now
             self._mode, self._camera = mode, camera
             self._attraction = attraction
+            self._last_audio_window = 0
             self._last_write = 0.0
             self._n = 0
             self._people_sum = 0
@@ -73,7 +74,7 @@ class SessionRecorder:
             self._utterances = 0
             self._write({"type": "start", "time": now.isoformat(timespec="seconds"),
                          "mode": mode, "camera": camera, "device": device, "attraction": attraction,
-                         "conversation": conversation, "pets": pets, "layout": layout})
+                         "conversation": conversation, "pets": pets, "layout": layout, "local_test": local_test})
         log.info("Loggar till %s", self.path)
 
     def record(self, result: dict) -> None:
@@ -104,6 +105,10 @@ class SessionRecorder:
                            if not p.get("is_me") and p.get("attraction") is not None]
                 if signals:
                     row["attraction"] = signals
+            window = (result.get("live_acoustic") or {}).get("latest")
+            if window and window["window"] > self._last_audio_window:
+                self._last_audio_window = window["window"]
+                self._write({"type": "audio_window", **window})
             self._write(row)
             self._n += 1
             self._people_sum += n

@@ -86,6 +86,7 @@ data class LiveAnalysis(
     val speech: Speech? = null,
     val talkShare: Double? = null,
     val speakers: List<SpeakerStats> = emptyList(),
+    val liveAcoustic: JSONObject? = null,
 )
 
 /** En händelse ({"type":"event"}) – blir avisering i telefonen. */
@@ -190,6 +191,7 @@ fun parseAnalysis(o: JSONObject): LiveAnalysis {
             )
         },
         talkShare = o.optJSONObject("talk")?.dbl("share"),
+        liveAcoustic = o.optJSONObject("live_acoustic"),
         speakers = buildList {
             val a = o.optJSONObject("talk")?.optJSONArray("speakers")
             if (a != null) for (i in 0 until a.length()) {

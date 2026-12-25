@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
                     onAttraction = viewModel::setAttractionEnabled,
                     onConversation = viewModel::setConversation,
                     onPets = viewModel::setPets,
+                    onLocalTest = viewModel::setLocalTest,
                     overlayEnabled = overlayEnabled,
                     onOverlay = ::onOverlayToggle,
                     onEnroll = viewModel::enroll,
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         AnalysisController.appVisible.value = false
+        AnalysisController.leaveLocalTest()
         super.onStop()
         viewModel.stopPolling()
     }

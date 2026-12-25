@@ -56,6 +56,9 @@ data class UiState(
     val profiles: List<RoomProfile> = emptyList(),
     val selectedProfileId: String? = null,
     val layoutSupported: Boolean = false,
+    val localTestSupported: Boolean = false,
+    val localTestActive: Boolean = false,
+    val localTestNext: Boolean = false,
     val activeLayoutName: String? = null,
 ) {
     val selectedProfile: RoomProfile? get() = profiles.firstOrNull { it.id == selectedProfileId }
@@ -173,6 +176,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!on) _state.update { it.copy(conversationNext = false) }
         AppSettings.setAudioEnabled(getApplication(), on)
         if (LiveMonitorService.alive) LiveMonitorService.audioChanged(getApplication())
+    }
+
+    fun setLocalTest(on: Boolean) {
+        _state.update { if (it.running || it.busy) it else it.copy(localTestNext = on,
+            conversationNext = if (on) false else it.conversationNext) }
     }
 
     fun setPets(on: Boolean) {

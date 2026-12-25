@@ -165,6 +165,13 @@ def summarize_log(path: Path) -> str | None:
         out.extend(["", *layouts.section(start["layout"])])
     if start.get("pets") is True:
         out.extend(["", *pets.section([r for r in rows if r.get("type") == "pet_sample"])])
+    if start.get("local_test"):
+        windows = [r for r in rows if r.get("type") == "audio_window"]
+        out.extend(["", "Lokalt helhetstest – endast observerbara signaler.",
+                    "Talarantal per fönster, inte unika personer under hela sessionen."])
+        for r in windows:
+            out.append(f"  {r['from_s']} s: {r['speakers']} talargrupper, uppskattat överlapp {r['overlap_s']} s, ljud: {r['sounds']}")
+        out.append(f"Färdiga fönster: {len(windows)}. Överhoppade: {(stop.get('live_acoustic') or {}).get('dropped', 0)}.")
     lang = languages.section(speech)
     if lang:
         out.extend(["", *lang])
@@ -192,7 +199,13 @@ class ReportWriter:
             if digest is None:
                 return None
             text = None
-            if self.cfg.report_cloud:
+            # Never send any material from an explicitly local test to a cloud report.
+            try:
+                with log_path.open(encoding="utf-8") as f:
+                    is_local = bool(json.loads(f.readline()).get("local_test"))
+            except (OSError, ValueError):
+                is_local = True
+            if self.cfg.report_cloud and not is_local:
                 # Experimentdelen skrivs lokalt och skickas aldrig som extra underlag.
                 cloud_digest = digest.split("\n" + EXPERIMENT_HEADING, 1)[0]
                 cloud_digest = cloud_digest.split("\n" + conversation.HEADING, 1)[0]
