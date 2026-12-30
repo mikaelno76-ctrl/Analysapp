@@ -210,11 +210,26 @@ def probe(root):
         result['opensmile']='Not installed (optional research only)'
     return result
 
+def opensmile_features(x):
+    """Optional offline research; no usage in the running service."""
+    import opensmile
+    start=time.monotonic()
+    smile=opensmile.Smile(feature_set=opensmile.FeatureSet.eGeMAPSv02,
+                          feature_level=opensmile.FeatureLevel.Functionals)
+    # Retain signal descriptors only, not inferred affect.
+    features=smile.process_signal(x,SR).iloc[0]
+    values={str(k):round(float(v),6) if np.isfinite(v) else None
+            for k,v in features.items()}
+    return {'feature_set':'eGeMAPSv02','processing_s':round(time.monotonic()-start,3),
+            'features':values}
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--root',type=Path,default=Path.home()/'prosody-test')
     p.add_argument('--wav',type=Path)
     p.add_argument('--probe',action='store_true')
+    p.add_argument('--opensmile',action='store_true',help='Optional offline research only; requires installed package and suitable licence')
     args=p.parse_args()
     if args.wav:
         with wave.open(str(args.wav),'rb') as w:
@@ -228,6 +243,11 @@ def main():
             d=gcd(rate,SR)
             x=resample_poly(x,SR//d,rate//d)
         result=analyze(x,[{'start':0,'end':len(x)/SR,'speaker':1}],args.root)
+        if args.opensmile:
+            try:
+                result['opensmile']=opensmile_features(x)
+            except Exception as e:
+                result['opensmile']={'error':type(e).__name__+': '+str(e)[:160]}
     else:
         result=probe(args.root)
     print(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))

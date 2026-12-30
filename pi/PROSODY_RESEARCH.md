@@ -27,7 +27,7 @@ Testa en samtyckande frivillig talare: normalt, sedan högre/lägre tonhöjd, vi
 
 ## Nästa tekniska steg
 
-- openSMILE: undersök eGeMAPS (exempelvis HNR, jitter, shimmer, spektrallutning), separat offline. Kontrollera licens innan integration/distribution; forskningslicensen är inte ett generellt kommersiellt tillstånd. Inga nya beroenden installerade.
+- openSMILE: undersök eGeMAPS (exempelvis HNR, jitter, shimmer, spektrallutning), separat offline. Kontrollera licens innan integration/distribution; forskningslicensen är inte ett generellt kommersiellt tillstånd. Inga nya beroenden installerade. För separat forskning, om licensen medger användningen och paketet redan är installerat, kan samma WAV-kommando köras med `--opensmile`. Det sparar 88 akustiska funktionsmått i JSON-utskriften, inte känsloetiketter.
 - Hailo: `--probe` rapporterar ONNX-operatorer om paketet onnx redan finns. En faktisk kompilering till HEF kräver rätt Hailo Dataflow Compiler, kompatibel graf, kalibrering och jämförelsemätning. Ingen kompilerad prosodimodell ingår.
 - Den befintliga YAMNet-ljudhändelsemodellen fortsätter använda Hailo om tillgänglig. 
 
