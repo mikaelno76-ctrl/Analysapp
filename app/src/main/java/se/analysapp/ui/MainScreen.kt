@@ -433,6 +433,7 @@ private fun LivePanel(a: LiveAnalysis) {
             info.optJSONObject("latest")?.let { w ->
                 Text("Senaste 20 s: ${w.optInt("speakers")} talargrupper · uppskattat överlapp ${w.optDouble("overlap_s")} s", color = Color.White)
                 Text("Ljudmodell: ${w.optString("sound_status")} · ${w.optDouble("processing_s")} s beräkning", color = Muted)
+                w.optJSONObject("prosody_diagnostics")?.let { ProsodyDiagnostics(it) }
                 val sounds = w.optJSONObject("sounds")
                 if (sounds != null) Text(sounds.keys().asSequence().joinToString(" · ") { k -> "$k (${sounds.optInt(k)})" }, color = Muted)
             }

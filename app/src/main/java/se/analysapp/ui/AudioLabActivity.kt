@@ -190,6 +190,7 @@ private fun LabResult(r: JSONObject) {
                 fun metric(key: String) = if (s.isNull(key)) "–" else s.optString(key)
                 Text("Talare ${s.optInt("speaker")}: ${metric("exclusive_seconds")} s · ${metric("pitch_hz")} Hz · ${metric("energy_db")} dBFS · tempoindikator ${metric("rate")}/s")
             }
+            r.optJSONObject("prosody_diagnostics")?.let { ProsodyDiagnostics(it) }
             Text("Talartidslinje", style = MaterialTheme.typography.titleMedium)
             for (i in 0 until (segments?.length() ?: 0)) {
                 val s = segments!!.getJSONObject(i)

@@ -171,6 +171,16 @@ def summarize_log(path: Path) -> str | None:
                     "Talarantal per fönster, inte unika personer under hela sessionen."])
         for r in windows:
             out.append(f"  {r['from_s']} s: {r['speakers']} talargrupper, uppskattat överlapp {r['overlap_s']} s, ljud: {r['sounds']}")
+            d = r.get("prosody_diagnostics") or {}
+            if d:
+                out.append(f"    Prosodilabb: {d.get('status')}, {d.get('sampled_seconds', 0)} s urval.")
+                for name, m in d.get("models", {}).items():
+                    out.append(f"      {name}: RTF {m.get('rtf')}, tonande ramar {m.get('voiced_frames', 0)}, fel {m.get('error') or '–'}")
+                for w in d.get("windows", []):
+                    pitches = ", ".join(f"{n}: {m.get('median_hz')} Hz" if not m.get('error') else f"{n}: fel" for n,m in w.get("models", {}).items())
+                    out.append(f"      +{w['from_s']}–{w['to_s']} s, grupp {w['speaker']}, RMS {w['rms_dbfs']} dBFS; {pitches}")
+                    for pair, a in w.get("agreement", {}).items():
+                        out.append(f"        {pair}: {a['within_50_cents_pct']} % inom 50 cent (n={a['both_voiced']}); tonande/otonande {a['voicing_agree_pct']} % (n={a['shared_frames']}).")
         out.append(f"Färdiga fönster: {len(windows)}. Överhoppade: {(stop.get('live_acoustic') or {}).get('dropped', 0)}.")
     lang = languages.section(speech)
     if lang:

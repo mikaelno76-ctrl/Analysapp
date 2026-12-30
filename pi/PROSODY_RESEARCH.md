@@ -1,0 +1,34 @@
+# Lokalt prosodilabb – första integrationen
+
+Utgår från de fristående PTDB-TUG-mätningar som körts på Mikaels Pi. Lägre FFE och RTF är bättre. RTF avser bearbetningstid delad med ljudlängd, inte end-to-end-latens.
+
+| Kandidat | FFE rent / brus 10 / brus 0 (%) | Medianfel Hz rent / brus 10 / brus 0 | RTF rent |
+|---|---|---|---|
+| RMVPE | 2,70 / 2,47 / 3,04 | 0,35 / 0,41 / 0,49 | 0,154 |
+| FCPE | 3,33 / 3,34 / 3,46 | 1,17 / 1,20 / 1,29 | 0,054 |
+| Praat | 3,60 / 3,64 / 5,47 | 1,03 / 1,03 / 1,02 | 0,012 |
+
+## Testa utan att ändra Pi-tjänsten
+
+Från repoets pi-katalog, med befintliga testmiljön:
+
+    ~/prosody-test/.venv/bin/python -m bridge.prosody_research --probe
+    ~/prosody-test/.venv/bin/python -m bridge.prosody_research --wav ~/prosody-test/mic_F01_sa1.wav
+
+WAV-kommandot förutsätter en känd ensam talare i filen; det utför inte diarization. Det testar högst 120 s mono PCM16, med ett begränsat urval på högst 12 s. Resultatet visar F0 och överensstämmelse men jämför inte mot PTDB-facit. Modellerna måste vara kompatibla med de waveform-in/360-bin-aktiveringsmodeller som testades tidigare. En avvikande export redovisas som fel. Ingen nedladdning sker automatiskt.
+
+## Integrerat
+
+I befintligt ljudlabb och samtyckesbaserat lokalt helhetstest: högst sex 1–2 s långa urval utan upptäckt talaröverlapp per analys, round-robin över diarization-grupper. Samma signal till varje metod. Alla modeller körs sekventiellt, på CPU, en tråd per ONNX-session. Separat laddningstid, bearbetningstid, RTF, median-F0, 10–90-percentilspann och antal giltiga/tonande ramar. RMS i dBFS är mikrofonens signalnivå, inte kalibrerat ljudtryck. Två modeller jämförs på gemensamma tidsramar; överensstämmelse mäter inte riktighet. 50 cent = en halv halvton. Ingen modellröstning används för beslut. Räckvidden 60–600 Hz begränsar bland annat höga falsetttoner.
+
+Appens befintliga taltempo är en grov indikator; inte verifierat av F0-testerna. Överlapp som diarization missar kan förorena måtten. Talargrupper gäller endast respektive fönster. Ordinarie appanalys ändras inte. Ingen ny inspelning, molntrafik, känsloanalys eller profilinlärning tillkommer.
+
+Testa en samtyckande frivillig talare: normalt, sedan högre/lägre tonhöjd, viskning, ändrad hastighet och avstånd. Märk de faktiska ändringarna med tidsintervall. Upprepa med stillastående bil och bakgrundsljud. Jämför mot märkningen, inte bara modellerna mot varandra. Mät också antalet överhoppade fönster och belastning. Fullständig emotion/avsiktsklassificering ingår inte.
+
+## Nästa tekniska steg
+
+- openSMILE: undersök eGeMAPS (exempelvis HNR, jitter, shimmer, spektrallutning), separat offline. Kontrollera licens innan integration/distribution; forskningslicensen är inte ett generellt kommersiellt tillstånd. Inga nya beroenden installerade.
+- Hailo: `--probe` rapporterar ONNX-operatorer om paketet onnx redan finns. En faktisk kompilering till HEF kräver rätt Hailo Dataflow Compiler, kompatibel graf, kalibrering och jämförelsemätning. Ingen kompilerad prosodimodell ingår.
+- Den befintliga YAMNet-ljudhändelsemodellen fortsätter använda Hailo om tillgänglig. 
+
+Denna kod har enhetstestats, men inte verifierats med de faktiska ONNX-filerna på Raspberry Pi eller med Android-enheten.

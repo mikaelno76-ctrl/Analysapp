@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import SR, prosody
+from . import prosody_research
 
 log = logging.getLogger('pi_bridge')
 MAX_SECONDS = 120
@@ -148,7 +149,12 @@ def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, ha
         except Exception:
             log.exception('Ljudlabbet: Hailo-ljudhändelser otillgängliga')
             sound_status = 'otillgänglig – talanalysen är klar ändå'
-    return {'duration': round(duration, 2), 'processing_s': round(time.monotonic()-started, 2),
+    try:
+        research = prosody_research.analyze(x, segments)
+    except Exception:
+        log.exception('Prosodilabbet otillgängligt')
+        research = {'status': 'unavailable', 'windows': [], 'models': {}}
+    return {'prosody_diagnostics': research, 'duration': round(duration, 2), 'processing_s': round(time.monotonic()-started, 2),
             'segments': segments, 'speakers': speakers, 'overlap_seconds': overlap,
             'sound_status': sound_status, 'sounds': sounds,
             'expected': expected, 'threshold': threshold}

@@ -61,6 +61,8 @@ class LiveAcoustic:
                            'duration': result['duration'], 'processing_s': result['processing_s'],
                            'speakers': len(result['speakers']), 'overlap_s': result['overlap_seconds'],
                            'sound_status': result['sound_status'], 'sounds': dict(counts.most_common(8))}
+                if 'prosody_diagnostics' in result:
+                    summary['prosody_diagnostics'] = result['prosody_diagnostics']
                 with self.lock:
                     if not self.closed:
                         self.latest = summary
