@@ -29,3 +29,18 @@ class ResearchTest(unittest.TestCase):
         r=p.analyze(np.zeros(32000),[dict(start=0,end=2,speaker=1)],factory=Fake)
         self.assertEqual(r['status'],'partial')
         self.assertEqual(r['windows'][0]['agreement']['rmvpe/fcpe']['within_50_cents_pct'],100)
+
+    def test_cache(self):
+        class Fake:
+            def __init__(self, root):
+                self.errors={}
+                self.setup=dict.fromkeys(p.MODELS,1.)
+        cache=p.PitchModelCache(Fake)
+        first=cache('a')
+        self.assertFalse(first.reused)
+        second=cache('a')
+        self.assertIs(first,second)
+        self.assertTrue(second.reused)
+        self.assertEqual(second.setup['rmvpe'],0.)
+        second.errors['fcpe']='missing'
+        self.assertIsNot(cache('a'),second)

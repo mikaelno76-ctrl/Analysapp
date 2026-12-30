@@ -32,3 +32,13 @@ Testa en samtyckande frivillig talare: normalt, sedan högre/lägre tonhöjd, vi
 - Den befintliga YAMNet-ljudhändelsemodellen fortsätter använda Hailo om tillgänglig. 
 
 Denna kod har enhetstestats, men inte verifierats med de faktiska ONNX-filerna på Raspberry Pi eller med Android-enheten.
+
+## CPU-optimering
+
+På Mikaels Pi gav 20 s av test.wav identiska redovisade talarsegment för 1/2/3/4 Sherpa-trådar, med 14,196 / 8,631 / 7,070 / 6,775 s bearbetning. Tre trådar väljs preliminärt som balans mellan hastighet och övrigt arbete; `PROSODY_SHERPA_THREADS=1–4` kan åsidosätta det i testtjänsten. Båda Sherpa-delmodellerna får samma trådantal. Detta ändrar inte klustring eller fönsterparametrar. I lokalt helhetstest återanvänds fungerande prosodimodeller inom varje arbetstråd/session, aldrig inspelningar. Sherpa-processen laddas fortfarande om för varje fönster. Ordinarie analys ändras inte.
+
+Kör från pi-katalogen:
+
+    ~/prosody-test/.venv/bin/python -u benchmark_prosody.py --threads 3 --repeats 2 --opensmile
+
+Detta gör två körningar av samma 20 s, redovisar kall/varm modellstart och inkluderar separat openSMILE-process om testmiljön finns. Ingen kamera, Hailo eller tjänsteomstart. Detta är inte ett bevis för realtidsprestanda under full belastning.

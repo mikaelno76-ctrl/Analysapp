@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from bridge.audio_lab import parse_segments, exclusive_metrics, log_mel, analyze
+from bridge.audio_lab import parse_segments, exclusive_metrics, log_mel, analyze, sherpa_threads
 from pathlib import Path
 
 class AudioLabTest(unittest.TestCase):
@@ -17,3 +17,14 @@ class AudioLabTest(unittest.TestCase):
     def test_reject_short(self):
         with self.assertRaises(ValueError):
             analyze(b'12', Path('/nothing'))
+
+    def test_threads(self):
+        from unittest.mock import patch
+        with patch('bridge.audio_lab.os.cpu_count',return_value=4):
+            self.assertEqual(sherpa_threads(3),3)
+            with self.assertRaises(ValueError):
+                sherpa_threads(5)
+            with patch.dict('os.environ',{'PROSODY_SHERPA_THREADS':'2'}):
+                self.assertEqual(sherpa_threads(),2)
+        with patch('bridge.audio_lab.os.cpu_count',return_value=2):
+            self.assertEqual(sherpa_threads(4),2)

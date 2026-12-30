@@ -171,9 +171,11 @@ def summarize_log(path: Path) -> str | None:
                     "Talarantal per fönster, inte unika personer under hela sessionen."])
         for r in windows:
             out.append(f"  {r['from_s']} s: {r['speakers']} talargrupper, uppskattat överlapp {r['overlap_s']} s, ljud: {r['sounds']}")
+            if "sherpa_threads" in r:
+                out.append(f"    Sherpa: {r['sherpa_threads']} trådar, {r.get('sherpa_s')} s.")
             d = r.get("prosody_diagnostics") or {}
             if d:
-                out.append(f"    Prosodilabb: {d.get('status')}, {d.get('sampled_seconds', 0)} s urval.")
+                out.append(f"    Prosodilabb: {d.get('status')}, {d.get('sampled_seconds', 0)} s urval. Återanvända modeller: {d.get('models_reused', False)}.")
                 for name, m in d.get("models", {}).items():
                     out.append(f"      {name}: RTF {m.get('rtf')}, tonande ramar {m.get('voiced_frames', 0)}, fel {m.get('error') or '–'}")
                 for w in d.get("windows", []):

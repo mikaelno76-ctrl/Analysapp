@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -116,11 +117,20 @@ def sound_events(root, x):
     return events
 
 
-def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, hailo: bool = True):
+def sherpa_threads(threads=None):
+    value = int(os.environ.get('PROSODY_SHERPA_THREADS', '3')) if threads is None else int(threads)
+    if not 1 <= value <= 4:
+        raise ValueError('Sherpa-trådantal måste vara 1–4')
+    return min(value, os.cpu_count() or 1)
+
+
+def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, hailo: bool = True,
+            *, threads=None, pitch_factory=prosody_research.PitchModels):
     if len(pcm) % 2 or not 2*SR*2 <= len(pcm) <= MAX_BYTES:
         raise ValueError('Spela in mellan 2 och 120 sekunder')
     if not 0 <= expected <= 8 or not .3 <= threshold <= .9:
         raise ValueError('Ogiltiga talarinställningar')
+    threads = sherpa_threads(threads)
     d = root/'diarization'
     exe = d/'.venv/bin/sherpa-onnx-offline-speaker-diarization'
     seg = d/'sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx'
@@ -134,10 +144,13 @@ def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, ha
         with wave.open(str(path), 'wb') as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm)
         args = [str(exe), f'--segmentation.pyannote-model={seg}', f'--embedding.model={emb}',
-                f'--clustering.cluster-threshold={threshold}']
+                f'--clustering.cluster-threshold={threshold}',
+                f'--segmentation.num-threads={threads}', f'--embedding.num-threads={threads}']
         if expected:
             args.append(f'--clustering.num-clusters={expected}')
+        sherpa_start = time.monotonic()
         output = subprocess.run(args + [str(path)], capture_output=True, text=True, timeout=180, check=True)
+    sherpa_s = round(time.monotonic()-sherpa_start, 3)
     duration = len(x)/SR
     segments = parse_segments(output.stdout, duration) or parse_segments(output.stderr, duration)
     speakers, overlap = exclusive_metrics(segments, x)
@@ -150,11 +163,11 @@ def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, ha
             log.exception('Ljudlabbet: Hailo-ljudhändelser otillgängliga')
             sound_status = 'otillgänglig – talanalysen är klar ändå'
     try:
-        research = prosody_research.analyze(x, segments)
+        research = prosody_research.analyze(x, segments, factory=pitch_factory)
     except Exception:
         log.exception('Prosodilabbet otillgängligt')
         research = {'status': 'unavailable', 'windows': [], 'models': {}}
-    return {'prosody_diagnostics': research, 'duration': round(duration, 2), 'processing_s': round(time.monotonic()-started, 2),
+    return {'sherpa_threads': threads, 'sherpa_s': sherpa_s, 'prosody_diagnostics': research, 'duration': round(duration, 2), 'processing_s': round(time.monotonic()-started, 2),
             'segments': segments, 'speakers': speakers, 'overlap_seconds': overlap,
             'sound_status': sound_status, 'sounds': sounds,
             'expected': expected, 'threshold': threshold}

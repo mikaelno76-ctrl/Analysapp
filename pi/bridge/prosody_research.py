@@ -131,6 +131,24 @@ class PitchModels:
         f = decode(output,name)
         return align(np.arange(len(f))*HOP+(.005 if name=='fcpe' else 0),f,len(x)/SR)
 
+class PitchModelCache:
+    """One sequential worker/session only. Stores model objects, never audio or results."""
+    def __init__(self, factory=PitchModels):
+        self.factory = factory
+        self.root = None
+        self.models = None
+
+    def __call__(self, root):
+        if self.models is None or self.root != root or self.models.errors:
+            self.models = self.factory(root)
+            self.root = root
+            self.models.reused = False
+        else:
+            self.models.setup = dict.fromkeys(MODELS, 0.)
+            self.models.reused = True
+        return self.models
+
+
 def stats(f):
     v=f[np.isfinite(f)&(f>0)]
     n=int(np.isfinite(f).sum())
@@ -154,6 +172,7 @@ def analyze(x,segments,root=None, factory=PitchModels):
         return result
     begin=time.monotonic()
     models=factory(root)
+    result['models_reused']=getattr(models,'reused',False)
     result['models']={n:{'setup_s':models.setup[n],'error':models.errors.get(n),
                          'processing_s':0.,'valid_frames':0,'voiced_frames':0} for n in MODELS}
     for a,b,speaker in windows:

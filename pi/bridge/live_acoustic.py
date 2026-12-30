@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from collections import Counter
 
-from . import audio_lab
+from . import audio_lab, prosody_research
 from .audio import SR
 
 log = logging.getLogger('pi_bridge')
@@ -45,6 +45,7 @@ class LiveAcoustic:
                     self.dropped += 1
 
     def worker(self):
+        cache = prosody_research.PitchModelCache()
         while True:
             job = self.jobs.get()
             if job is None:
@@ -55,12 +56,18 @@ class LiveAcoustic:
                     return
                 self.status_message = f'Analyserar ljudfönster {idx}'
             try:
-                result = self.analyze(pcm, self.root, 0, .7, self.hailo)
+                if self.analyze is audio_lab.analyze:
+                    result = self.analyze(pcm, self.root, 0, .7, self.hailo, pitch_factory=cache)
+                else:
+                    result = self.analyze(pcm, self.root, 0, .7, self.hailo)
                 counts = Counter(s['label'] for s in result['sounds'])
                 summary = {'window': idx, 'from_s': (idx-1)*WINDOW_SECONDS,
                            'duration': result['duration'], 'processing_s': result['processing_s'],
                            'speakers': len(result['speakers']), 'overlap_s': result['overlap_seconds'],
                            'sound_status': result['sound_status'], 'sounds': dict(counts.most_common(8))}
+                for key in ('sherpa_threads', 'sherpa_s'):
+                    if key in result:
+                        summary[key] = result[key]
                 if 'prosody_diagnostics' in result:
                     summary['prosody_diagnostics'] = result['prosody_diagnostics']
                 with self.lock:
