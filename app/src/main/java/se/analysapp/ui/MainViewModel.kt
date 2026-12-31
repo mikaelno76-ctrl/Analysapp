@@ -234,6 +234,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopAnalysis() = AnalysisController.stop(getApplication())
+    fun discardSpeechAndStop() = AnalysisController.stop(getApplication(), saveSpeech = false)
 
     companion object {
         const val POLL_INTERVAL_MS = 3_000L

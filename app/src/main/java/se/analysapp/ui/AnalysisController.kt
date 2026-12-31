@@ -114,13 +114,13 @@ object AnalysisController {
     }
 
     /** Called on the main thread. Verify actual Pi state before deciding which command to send. */
-    fun stop(context: Context) = command(context, null, false)
+    fun stop(context: Context, saveSpeech: Boolean = true) = command(context, null, false, saveSpeech)
     fun startConfirmed(context: Context, diagnostic: Boolean, retainSpeech: Boolean) {
         if (!appVisible.value) return
         command(context, diagnostic, retainSpeech)
     }
 
-    private fun command(context: Context, diagnostic: Boolean?, retainSpeech: Boolean) {
+    private fun command(context: Context, diagnostic: Boolean?, retainSpeech: Boolean, saveSpeech: Boolean = false) {
         if (mutableState.value.busy) return
         val app = context.applicationContext
         mutableState.update { it.copy(busy = true, message = null, isError = false) }
@@ -143,7 +143,7 @@ object AnalysisController {
                     // Explicit commands: an old STOP can never start a new session.
                     if (s.running != (diagnostic == null)) return@withLock
                     if (diagnostic != null && !appVisible.value) return@withLock
-                    val result = if (s.running) api.stop(saveSpeech = true) else {
+                    val result = if (s.running) api.stop(saveSpeech = saveSpeech) else {
                         if (s.camera == CameraSource.OFF && (!s.localTestNext || !s.cameraOffSupported)) {
                             mutableState.update { it.copy(message = "Kamera av kräver lokalt helhetstest med samtycke och uppdaterad Pi", isError = true) }
                             return@withLock

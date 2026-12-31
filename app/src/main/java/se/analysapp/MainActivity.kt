@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                     onDeleteProfile = viewModel::deleteProfile,
                     onStartStop = { if (state.running) viewModel.stopAnalysis() else requestConsent(false) },
                     onDiagnosticStart = { requestConsent(true) },
+                    onDiscardSpeech = viewModel::discardSpeechAndStop,
                     onNotifyLevel = viewModel::setNotifyLevel,
                     notifyDelivery = notifyDelivery,
                     onNotifyDelivery = viewModel::setNotifyDelivery,

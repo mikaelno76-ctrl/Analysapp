@@ -52,6 +52,7 @@ fun MainScreen(
     onDeleteProfile: () -> Unit,
     onStartStop: () -> Unit,
     onDiagnosticStart: () -> Unit,
+    onDiscardSpeech: () -> Unit,
     onNotifyLevel: (NotifyLevel) -> Unit,
     notifyDelivery: NotifyDelivery,
     onNotifyDelivery: (NotifyDelivery) -> Unit,
@@ -107,7 +108,10 @@ fun MainScreen(
                 modifier = Modifier.fillMaxWidth()) { Text("START DIAGNOSLÄGE") }
         }
 
-        if (state.running && state.speechRetentionActive) Text("● TALBUFFERT AKTIV – sparas vid STOPP", color = Red, fontWeight = FontWeight.Bold)
+        if (state.running && state.speechRetentionActive) {
+            Text("● TALBUFFERT AKTIV – sparas vid STOPP", color = Red, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = onDiscardSpeech, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("STOPP UTAN ATT SPARA TALET") }
+        }
 
         if (state.running && live != null) {
             LivePanel(live)
