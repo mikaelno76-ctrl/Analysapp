@@ -58,6 +58,7 @@ object AnalysisController {
                 localTestSupported = st.localTestSupported,
                 cameraOffSupported = st.cameraOffSupported,
                 localTestActive = running && st.localTestActive,
+                speechRetentionActive = running && st.speechRetentionActive,
                 localTestNext = !running && s.localTestNext,
                 activeLayoutName = if (running) st.activeLayoutName else null,
                 detector = st.detector,
@@ -113,12 +114,18 @@ object AnalysisController {
     }
 
     /** Called on the main thread. Verify actual Pi state before deciding which command to send. */
-    fun toggle(context: Context, fromActivity: Boolean) {
+    fun stop(context: Context) = command(context, null, false)
+    fun startConfirmed(context: Context, diagnostic: Boolean, retainSpeech: Boolean) {
+        if (!appVisible.value) return
+        command(context, diagnostic, retainSpeech)
+    }
+
+    private fun command(context: Context, diagnostic: Boolean?, retainSpeech: Boolean) {
         if (mutableState.value.busy) return
         val app = context.applicationContext
         mutableState.update { it.copy(busy = true, message = null, isError = false) }
         // Start while the activity is visible so Android can grant microphone FGS access.
-        if (fromActivity && !LiveMonitorService.alive && !LiveMonitorService.start(app)) {
+        if (diagnostic != null && !LiveMonitorService.alive && !LiveMonitorService.start(app)) {
             mutableState.update { it.copy(busy = false, message = "Kunde inte starta bakgrundstjänsten", isError = true) }
             return
         }
@@ -132,13 +139,16 @@ object AnalysisController {
                         return@withLock
                     }
                     applyStatus(status.value)
-                    val s = mutableState.value
-                    val result = if (s.running) api.stop() else {
+                    val s = mutableState.value.copy(localTestNext = diagnostic == true)
+                    // Explicit commands: an old STOP can never start a new session.
+                    if (s.running != (diagnostic == null)) return@withLock
+                    if (diagnostic != null && !appVisible.value) return@withLock
+                    val result = if (s.running) api.stop(saveSpeech = true) else {
                         if (s.camera == CameraSource.OFF && (!s.localTestNext || !s.cameraOffSupported)) {
                             mutableState.update { it.copy(message = "Kamera av kräver lokalt helhetstest med samtycke och uppdaterad Pi", isError = true) }
                             return@withLock
                         }
-                        if (s.localTestNext && (!fromActivity || !appVisible.value || !s.localTestSupported ||
+                        if (s.localTestNext && (!appVisible.value || !s.localTestSupported ||
                                 !AppSettings.audioEnabled.value || s.camera == CameraSource.THERMAL)) {
                             mutableState.update { it.copy(message = "Helhetstest kräver synlig app, mikrofon och ny Pi-version (ej värmekamera)", isError = true) }
                             return@withLock
@@ -161,7 +171,7 @@ object AnalysisController {
                         // Consume this choice even if the response is lost.
                         mutableState.update { it.copy(conversationNext = false, petsNext = false, localTestNext = false) }
                         api.start(s.mode, s.camera, AppSettings.attractionEnabled.value && !s.localTestNext,
-                            s.conversationNext && !s.localTestNext, s.petsNext && !s.localTestNext, if (s.camera == CameraSource.OFF) null else s.selectedProfile, s.localTestNext)
+                            s.conversationNext && !s.localTestNext, s.petsNext && !s.localTestNext, if (s.camera == CameraSource.OFF) null else s.selectedProfile, s.localTestNext, true, retainSpeech)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(

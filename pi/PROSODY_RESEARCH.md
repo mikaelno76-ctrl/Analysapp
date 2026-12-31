@@ -64,3 +64,21 @@ JSONL skriver färdiga ljudfönster direkt: Sherpas tidssegment och grupper (lok
 För privat forskning med samtyckande deltagare kan `"opensmile_research": true` läggas in i Pi:s lokala config.json. Standard är av; ordinarie analys aktiverar aldrig modulen. Starta om Pi-tjänsten efter ändringen. Ingen ny APK eller installation behövs om `~/prosody-test/.venv-opensmile/bin/python` redan fungerar. Den miljön används i en separat CPU-process med 15 s timeout per 20 s block, ingen nätverkstrafik eller råljudsfil. Samma begränsade talaravsnitt som prosodiforskningen skickas via stdin; openSMILE räknar upp till 88 eGeMAPSv02 functionals per avsnitt. Tider är relativa till blockstart och talar-ID gäller endast det blocket. Inga känsloetiketter, inga röstavtryck och ingen klinisk tolkning. Nollvärden är inte automatiskt kvalitetsgodkända.
 
 `session_*.opensmile.ndjson` är en egen fil bredvid huvudloggen; samma sessionsnamn, länk "openSMILE" under /logs samt `opensmile_file` i sessions-JSON. Den innehåller start, fönster med version, mätvärden, null för icke-finita värden, urval, analystider och felstatus samt stopp med kö-/bortfallsstatus. Detaljerna kopieras inte in i huvudrapporten. Misslyckad extra analys ska inte förhindra övrig ljudanalys. Vid avbruten session kan pågående fönster saknas; stoppredovisningen anger detta. Kör en kontrollerad session längre än 40 s och vänta tills fönstret är färdigt före stopp. Belastning på riktig Pi är ännu inte verifierad för denna integration.
+
+### Samtycke och frivillig lokal talbuffert
+
+START och DIAGNOS öppnar separata samtyckesdialoger. Ett nej till analys
+startar ingenting. Ett nej till extra tallagring tillåter analys utan den
+nya talbufferten. Valet sparas inte mellan sessioner. Diagnostik är fortsatt
+lokalt helhetstest i förgrunden; openSMILE kräver det befintliga uttryckliga
+forskningsvalet i konfigurationen.
+
+Vid ja till tallagring hålls de senast mottagna 180 sekunderna PCM16/16 kHz
+i RAM, förutsatt att mikrofonen är aktiv. Endast ett uttryckligt STOPP
+sparar ljudet och startar lokal Whisper-transkribering. Automatiskt stopp
+och serveravslut kastar bufferten. Ljud och text sparas med 0600 bredvid
+sessionsloggen som .speech.wav och .speech.txt. Text kan komma senare eller
+innehålla felstatus om den lokala modellen inte är redo. De följer befintlig
+loggrensning, men kan raderas tidigare via SSH. De nya filerna exponeras
+inte av den befintliga logg-HTTP-tjänsten. Vanliga analysfunktioner och
+deras befintliga logg-/molninställningar är separata från detta val.

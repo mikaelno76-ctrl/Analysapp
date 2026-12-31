@@ -11,18 +11,21 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.LinearLayout
 import se.analysapp.ui.Connection
 import se.analysapp.ui.UiState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Small touchable window; never intercepts touches outside its own bounds. */
-class FloatingControl(private val context: Context, private val onToggle: () -> Unit) {
+class FloatingControl(private val context: Context, private val onAction: (Boolean?) -> Unit) {
     private val windows = context.getSystemService(WindowManager::class.java)
     private val prefs = context.getSharedPreferences("floating_position", Context.MODE_PRIVATE)
-    private val width = dp(76)
-    private val height = dp(52)
-    private var view: TextView? = null
+    private val width = dp(96)
+    private val height = dp(104)
+    private var view: LinearLayout? = null
+    private var primary: TextView? = null
+    private var diagnosis: TextView? = null
     private var params: WindowManager.LayoutParams? = null
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
@@ -32,7 +35,7 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
         val size = android.graphics.Point()
         windows.defaultDisplay.getSize(size)
         p.x = p.x.coerceIn(0, (size.x - width).coerceAtLeast(0))
-        p.y = p.y.coerceIn(0, (size.y - height).coerceAtLeast(0))
+        p.y = p.y.coerceIn(0, (size.y - p.height).coerceAtLeast(0))
     }
 
     fun show(state: UiState): Boolean {
@@ -48,22 +51,27 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
                 y = prefs.getInt("y", dp(180))
             }
             clamp(p)
-            val button = TextView(context).apply {
+            val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            fun makeButton(action: () -> Unit) = TextView(context).apply {
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setTextSize(13f)
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 elevation = dp(5).toFloat()
                 isClickable = true
-                setOnClickListener { onToggle() }
+                setOnClickListener { action() }
             }
+            val button = makeButton { onAction(if (primary?.text == "STOPP") null else false) }
+            val diag = makeButton { onAction(true) }
+            panel.addView(button, LinearLayout.LayoutParams(-1, dp(52)))
+            panel.addView(diag, LinearLayout.LayoutParams(-1, dp(52)))
             var downX = 0f
             var downY = 0f
             var startX = 0
             var startY = 0
             var dragging = false
             val slop = ViewConfiguration.get(context).scaledTouchSlop
-            button.setOnTouchListener { v, e ->
+            val drag = android.view.View.OnTouchListener { v, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y
@@ -77,7 +85,7 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
                         if (dragging) {
                             p.x = startX + dx.toInt(); p.y = startY + dy.toInt()
                             clamp(p)
-                            runCatching { windows.updateViewLayout(button, p) }
+                            runCatching { windows.updateViewLayout(panel, p) }
                         }
                         true
                     }
@@ -90,9 +98,13 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
                     else -> true
                 }
             }
+            button.setOnTouchListener(drag)
+            diag.setOnTouchListener(drag)
             try {
-                windows.addView(button, p)
-                view = button
+                windows.addView(panel, p)
+                view = panel
+                primary = button
+                diagnosis = diag
                 params = p
             } catch (_: RuntimeException) {
                 return false
@@ -110,7 +122,7 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
             state.running -> 0xFFB91C1C.toInt()
             else -> 0xFF087F43.toInt()
         }
-        view?.apply {
+        primary?.apply {
             this.text = text
             contentDescription = when (text) {
                 "START" -> "Starta analys"
@@ -123,6 +135,18 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
                 cornerRadius = dp(18).toFloat()
                 setStroke(dp(1), Color.WHITE)
             }
+        }
+        diagnosis?.apply {
+            this.text = "DIAGNOS"
+            contentDescription = "Öppna diagnostik med samtycke"
+            visibility = if (!state.running && !state.busy && state.localTestSupported) android.view.View.VISIBLE else android.view.View.GONE
+            background = GradientDrawable().apply {
+                setColor(0xFF365B98.toInt()); cornerRadius = dp(18).toFloat(); setStroke(dp(1), Color.WHITE)
+            }
+        }
+        params?.let { p ->
+            val desired = if (diagnosis?.visibility == android.view.View.VISIBLE) height else dp(52)
+            if (p.height != desired) { p.height = desired; clamp(p); view?.let { runCatching { windows.updateViewLayout(it, p) } } }
         }
         return true
     }
@@ -137,6 +161,8 @@ class FloatingControl(private val context: Context, private val onToggle: () -> 
     fun hide() {
         view?.let { runCatching { windows.removeViewImmediate(it) } }
         view = null
+        primary = null
+        diagnosis = null
         params = null
     }
 }

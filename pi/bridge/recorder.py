@@ -226,6 +226,10 @@ class SessionRecorder:
             smile = f.with_suffix(".opensmile.ndjson")
             if smile.is_file():
                 item["opensmile_file"] = str(smile.relative_to(self.root))
+            for key, suffix in (("speech_audio_file", ".speech.wav"), ("speech_text_file", ".speech.txt")):
+                speech = f.with_suffix(suffix)
+                if speech.is_file():
+                    item[key] = str(speech.relative_to(self.root))
             s = f.with_suffix(".summary.json")
             if s.exists():
                 try:
@@ -240,7 +244,7 @@ class SessionRecorder:
 
     def safe_path(self, rel: str) -> Path | None:
         p = (self.root / rel).resolve()
-        return p if p.is_file() and p.is_relative_to(self.root.resolve()) else None
+        return p if p.is_file() and p.is_relative_to(self.root.resolve()) and not p.name.endswith((".speech.wav", ".speech.txt")) else None
 
     # --------------------------------------------------------------- intern
 

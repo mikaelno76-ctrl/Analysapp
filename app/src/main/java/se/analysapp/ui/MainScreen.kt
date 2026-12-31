@@ -51,6 +51,7 @@ fun MainScreen(
     onUpdateProfile: (RoomProfile) -> Unit,
     onDeleteProfile: () -> Unit,
     onStartStop: () -> Unit,
+    onDiagnosticStart: () -> Unit,
     onNotifyLevel: (NotifyLevel) -> Unit,
     notifyDelivery: NotifyDelivery,
     onNotifyDelivery: (NotifyDelivery) -> Unit,
@@ -64,7 +65,6 @@ fun MainScreen(
     onAttraction: (Boolean) -> Unit,
     onConversation: (Boolean) -> Unit,
     onPets: (Boolean) -> Unit,
-    onLocalTest: (Boolean) -> Unit,
     overlayEnabled: Boolean,
     onOverlay: (Boolean) -> Unit,
     onEnroll: (String) -> Unit,
@@ -85,17 +85,11 @@ fun MainScreen(
         StatusBar(state)
 
         if (state.localTestSupported) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = if (state.running) state.localTestActive else state.localTestNext,
-                    onCheckedChange = onLocalTest, enabled = !locked)
-                Column(Modifier.weight(1f)) {
-                    Text("Lokalt helhetstest · alla deltagare samtycker", color = Color.White, fontSize = 16.sp)
-                    Text("Ljud med eller utan kamera + ljudhändelser. Ingen moln-AI, ingen profilinlärning. " +
-                        "Avslutas om appen lämnas. Mätvärden sparas i Pi-loggen; inget inspelat ljud eller video.", color = Muted, fontSize = 13.sp)
-                }
-            }
+            Text("Diagnostik är ett lokalt forskningsläge (openSMILE om aktiverat). " +
+                "Avslutas om appen lämnas. Ingen moln-AI. Separat fråga om tal ska sparas.",
+                color = Muted, fontSize = 13.sp)
             if (state.cameraOffSupported || state.camera == CameraSource.OFF) {
-                SelectRow(title = "Kamera av – bara ljud", subtitle = if (state.camera == CameraSource.OFF) "Valt; kräver samtycke ovan. Välj kamerakälla nedan för att slå på bild igen." else "Ingen videoenhet öppnas. Samma detaljerade ljudlogg.",
+                SelectRow(title = "Kamera av – bara ljud", subtitle = if (state.camera == CameraSource.OFF) "Valt; välj Diagnosstart. Välj kamerakälla nedan för att slå på bild igen." else "Ingen videoenhet öppnas. Samma detaljerade ljudlogg.",
                     selected = state.camera == CameraSource.OFF, enabled = !locked && state.cameraOffSupported,
                     onClick = { onCamera(CameraSource.OFF) })
             }
@@ -107,6 +101,13 @@ fun MainScreen(
             enabled = state.connection == Connection.CONNECTED && !state.busy,
             onClick = onStartStop,
         )
+
+        if (!state.running && state.localTestSupported) {
+            OutlinedButton(onClick = onDiagnosticStart, enabled = !locked && state.connection == Connection.CONNECTED,
+                modifier = Modifier.fillMaxWidth()) { Text("START DIAGNOSLÄGE") }
+        }
+
+        if (state.running && state.speechRetentionActive) Text("● TALBUFFERT AKTIV – sparas vid STOPP", color = Red, fontWeight = FontWeight.Bold)
 
         if (state.running && live != null) {
             LivePanel(live)
@@ -163,7 +164,7 @@ fun MainScreen(
                 }
                 Switch(checked = overlayEnabled, onCheckedChange = onOverlay)
             }
-            Text("Tryck för start eller stopp, dra knappen för att flytta den. " +
+            Text("START eller DIAGNOS öppnar samtyckesfrågor. STOPP avslutar direkt. Dra knappen för att flytta den. " +
                 "Använder valda kamera- och analysinställningar. Mikrofonen spelar inte in i vänteläget.",
                 color = Muted, fontSize = 13.sp)
         }

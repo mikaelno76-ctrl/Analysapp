@@ -1,6 +1,7 @@
 package se.analysapp
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -29,6 +30,47 @@ import se.analysapp.ui.MainViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    companion object { const val ACTION_START_CONSENT = "se.analysapp.START_CONSENT" }
+    private var consentDialog: AlertDialog? = null
+    private var pendingStart: Boolean? = null
+
+    private fun requestConsent(diagnostic: Boolean) {
+        val s = AnalysisController.state.value
+        if (s.running || s.busy || consentDialog?.isShowing == true) return
+        val mode = if (diagnostic) "lokal diagnostik (forskningsläge)" else "vanlig analys"
+        val processing = if (diagnostic) "Ingen moln-AI i diagnostikläget." else "Vanlig analys kan använda molntjänster enligt dina inställningar."
+        consentDialog = AlertDialog.Builder(this)
+            .setTitle("Är alla med på analysen?")
+            .setMessage("Har alla deltagare informerats om kamera, mikrofon, analys och mätloggar och frivilligt godkänt $mode? $processing Starta endast när bilen står still.")
+            .setNegativeButton("Nej", null)
+            .setPositiveButton("Ja, alla godkänner") { _, _ ->
+                consentDialog = AlertDialog.Builder(this)
+                    .setTitle("Spara tal efter sessionen?")
+                    .setMessage("Godkänner alla även att upp till de senaste tre minuternas mikrofonljud och lokalt transkriberad text sparas på Pi? Filerna hämtas lokalt på Pi och följer ordinarie loggarnas lagringstid. Nej betyder analys utan denna extra lagring.")
+                    .setNegativeButton("Nej – spara inte") { _, _ -> AnalysisController.startConfirmed(this, diagnostic, false) }
+                    .setPositiveButton("Ja, alla godkänner") { _, _ -> AnalysisController.startConfirmed(this, diagnostic, true) }
+                    .create()
+                consentDialog?.show()
+            }.create()
+        consentDialog?.show()
+    }
+
+    private fun consumeStartIntent(intent: Intent?) {
+        if (intent?.action == ACTION_START_CONSENT) {
+            pendingStart = intent.getBooleanExtra("diagnostic", false)
+            intent.action = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeStartIntent(intent)
+        if (AnalysisController.appVisible.value) {
+            pendingStart?.let { pendingStart = null; requestConsent(it) }
+        }
+    }
 
     private var requestingOverlay = false
 
@@ -106,6 +148,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AnalysisController.initialize(this)
+        consumeStartIntent(intent)
         Notifier.ensureChannels(this)
         if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this)) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -131,7 +174,8 @@ class MainActivity : ComponentActivity() {
                     onNewProfile = viewModel::newProfile,
                     onUpdateProfile = viewModel::updateProfile,
                     onDeleteProfile = viewModel::deleteProfile,
-                    onStartStop = viewModel::toggleStartStop,
+                    onStartStop = { if (state.running) viewModel.stopAnalysis() else requestConsent(false) },
+                    onDiagnosticStart = { requestConsent(true) },
                     onNotifyLevel = viewModel::setNotifyLevel,
                     notifyDelivery = notifyDelivery,
                     onNotifyDelivery = viewModel::setNotifyDelivery,
@@ -145,7 +189,6 @@ class MainActivity : ComponentActivity() {
                     onAttraction = viewModel::setAttractionEnabled,
                     onConversation = viewModel::setConversation,
                     onPets = viewModel::setPets,
-                    onLocalTest = viewModel::setLocalTest,
                     overlayEnabled = overlayEnabled,
                     onOverlay = ::onOverlayToggle,
                     onEnroll = viewModel::enroll,
@@ -170,6 +213,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pendingStart?.let { pendingStart = null; requestConsent(it) }
         if (AppSettings.overlayEnabled.value && !Settings.canDrawOverlays(this)) {
             AppSettings.setOverlayEnabled(this, false)
         }
@@ -179,6 +223,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        consentDialog?.dismiss()
+        pendingStart = null
         AnalysisController.appVisible.value = false
         AnalysisController.leaveLocalTest()
         super.onStop()

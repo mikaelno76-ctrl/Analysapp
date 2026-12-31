@@ -47,8 +47,16 @@ class LiveMonitorService : Service() {
         Notifier.ensureChannels(this)
         val ws = BuildConfig.PI_BASE_URL.replaceFirst("http", "ws")
         audio = AudioStreamer(this, ws + "/audio", scope)
-        floating = FloatingControl(this) {
-            if (!AnalysisController.audioLabVisible.value && !AnalysisController.state.value.localTestNext && !AnalysisController.state.value.localTestActive && !AnalysisController.state.value.busy) AnalysisController.toggle(this, fromActivity = false)
+        floating = FloatingControl(this) { mode ->
+            if (!AnalysisController.audioLabVisible.value && !AnalysisController.state.value.busy) {
+                if (mode == null) AnalysisController.stop(this)
+                else runCatching {
+                    startActivity(Intent(this, se.analysapp.MainActivity::class.java)
+                        .setAction(se.analysapp.MainActivity.ACTION_START_CONSENT)
+                        .putExtra("diagnostic", mode)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }.onFailure { Toast.makeText(this, "Öppna Analysapp för samtycke", Toast.LENGTH_LONG).show() }
+            }
         }
         socket = LiveSocket(ws + "/ws", scope, { json -> scope.launch { handle(json) } }) { connected ->
             scope.launch { LiveRepository.setConnected(connected && streaming) }
@@ -89,7 +97,7 @@ class LiveMonitorService : Service() {
         val s = AnalysisController.state.value
         val overlayAllowed = AppSettings.overlayEnabled.value && Settings.canDrawOverlays(this)
         if (AppSettings.overlayEnabled.value && !overlayAllowed) AppSettings.setOverlayEnabled(this, false)
-        if (overlayAllowed && !AnalysisController.appVisible.value && !AnalysisController.audioLabVisible.value && !s.localTestActive && !s.localTestNext) {
+        if (overlayAllowed && !AnalysisController.appVisible.value && !AnalysisController.audioLabVisible.value && !s.localTestActive) {
             if (!floating.show(s)) {
                 AppSettings.setOverlayEnabled(this, false)
                 Toast.makeText(this, "Kunde inte visa flytande knapp", Toast.LENGTH_SHORT).show()
@@ -119,6 +127,7 @@ class LiveMonitorService : Service() {
             s.busy -> "Start/stopp skickas till Pi:n"
             s.connection != Connection.CONNECTED -> "Kontrollera USB-kopplingen"
             s.running && AppSettings.audioEnabled.value && !micReady -> "Bildanalys · öppna appen för mikrofon"
+            s.running && s.speechRetentionActive -> "Talbuffert aktiv · sparas vid STOPP"
             s.running -> "Tryck på STOPP för att avsluta"
             else -> "Väntar på start · mikrofonen spelar inte in"
         }
@@ -151,7 +160,7 @@ class LiveMonitorService : Service() {
                 if (AppSettings.notifyDelivery.value == NotifyDelivery.PHONE &&
                     now - lastOngoingUpdate > 2_000 && !AnalysisController.state.value.busy) {
                     lastOngoingUpdate = now
-                    val suffix = if (AppSettings.audioEnabled.value && !micReady) " · mikrofon ej aktiv" else ""
+                    val suffix = if (AppSettings.audioEnabled.value && !micReady) " · mikrofon ej aktiv" else if (AnalysisController.state.value.speechRetentionActive) " · talbuffert aktiv" else ""
                     Notifier.updateOngoing(this, "Analys pågår", summaryLine(a) + suffix)
                 }
             }

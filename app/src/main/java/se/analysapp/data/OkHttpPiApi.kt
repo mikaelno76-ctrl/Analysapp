@@ -35,6 +35,7 @@ class OkHttpPiApi(
             localTestSupported = json?.optJSONObject("local_test")?.optBoolean("supported") ?: false,
             cameraOffSupported = json?.optJSONObject("local_test")?.optBoolean("camera_off_supported") ?: false,
             localTestActive = json?.optJSONObject("local_test")?.optBoolean("active") ?: false,
+            speechRetentionActive = json?.optBoolean("speech_retention_active") ?: false,
             layoutSupported = layout?.optBoolean("supported") ?: false,
             activeLayoutName = layout?.optJSONObject("active")?.str("name"),
             languageAuto = language?.optBooleanOrNull("automatic"),
@@ -61,7 +62,7 @@ class OkHttpPiApi(
         )
     }
 
-    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean, layout: RoomProfile?, localTest: Boolean): ApiResult<Unit> {
+    override suspend fun start(mode: AnalysisMode, camera: CameraSource, attraction: Boolean, conversation: Boolean, pets: Boolean, layout: RoomProfile?, localTest: Boolean, analysisConsent: Boolean, retainSpeech: Boolean): ApiResult<Unit> {
         val json = JSONObject()
             .put("mode", mode.apiValue)
             .put("camera", camera.apiValue)
@@ -69,7 +70,9 @@ class OkHttpPiApi(
             .put("conversation", conversation)
             .put("pets", pets)
             .put("local_test", localTest)
-            .put("test_consent", localTest)
+            .put("test_consent", localTest && analysisConsent)
+            .put("analysis_consent", analysisConsent)
+            .put("retain_speech", retainSpeech)
             .apply { layout?.let { put("layout", it.request()) } }
             .toString()
         val request = Request.Builder()
@@ -79,9 +82,9 @@ class OkHttpPiApi(
         return call(request) { }
     }
 
-    override suspend fun stop(): ApiResult<Unit> {
+    override suspend fun stop(saveSpeech: Boolean): ApiResult<Unit> {
         val request = Request.Builder()
-            .url("$baseUrl/stop")
+            .url("$baseUrl/stop?save_speech=$saveSpeech")
             .post("{}".toRequestBody(JSON))
             .build()
         return call(request) { }

@@ -69,6 +69,8 @@ class StartRequest(BaseModel):
     layout: dict | None = None
     local_test: bool = False
     test_consent: bool = False
+    analysis_consent: bool = False
+    retain_speech: bool = False
 
 
 class EnrollRequest(BaseModel):
@@ -82,6 +84,8 @@ def status():
 
 @app.post("/start")
 def start(req: StartRequest):
+    if not req.analysis_consent:
+        raise HTTPException(400, "Alla deltagare måste godkänna analysen")
     if req.local_test and not req.test_consent:
         raise HTTPException(400, "Alla deltagare måste godkänna helhetstestet")
     if req.mode not in MODES:
@@ -90,8 +94,11 @@ def start(req: StartRequest):
         raise HTTPException(400, f"Okänd kamera '{req.camera}'. Giltiga: {', '.join(CAMERAS)}")
     if not audio_lab.LAB_LOCK.acquire(blocking=False):
         raise HTTPException(409, "Ljudlabbet arbetar – vänta tills det är klart")
+    if engine.running:
+        audio_lab.LAB_LOCK.release()
+        raise HTTPException(409, "Stoppa pågående analys först")
     try:
-        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout, req.local_test)
+        engine.start(req.mode, req.camera, req.attraction, req.conversation, req.pets, req.layout, req.local_test, req.retain_speech)
     except (CameraError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001
@@ -103,8 +110,8 @@ def start(req: StartRequest):
 
 
 @app.post("/stop")
-def stop():
-    engine.stop()
+def stop(save_speech: bool = False):
+    engine.stop(save_speech=save_speech)
     return {"message": "Stoppad", "state": engine.status()}
 
 
@@ -174,6 +181,8 @@ async def audio(websocket: WebSocket):
         while True:
             data = await websocket.receive_bytes()
             hub.feed(data)
+            if engine.running:
+                engine.speech_retention.feed(data)
             engine.persona.feed_live_audio(data)
     except (WebSocketDisconnect, RuntimeError, KeyError):
         pass
@@ -220,7 +229,7 @@ def logs_page(format: str = "html"):
             report = f"<a href='/logs/report/{html.escape(s['file'])}'><b>rapport</b></a> · "
         rows.append(
             "<tr><td>{w}</td><td>{m}</td><td>{min}</td><td>{p}</td><td>{v}</td><td>{e}</td><td>{warn}</td>"
-            "<td>{rep}<a href='/logs/file/{f}'>logg</a>{sumlink}{smilelink}</td></tr>".format(
+            "<td>{rep}<a href='/logs/file/{f}'>logg</a>{sumlink}{smilelink}{speechlink}</td></tr>".format(
                 w=html.escape(when), m=html.escape(sm.get("mode", "pågår" if s.get("active") else "?")),
                 min=sm.get("minutes", ""), p=sm.get("avg_people", ""),
                 v=f"{val:+.2f}" if isinstance(val, (int, float)) else "",
@@ -229,7 +238,10 @@ def logs_page(format: str = "html"):
                 sumlink=f" · <a href='/logs/file/{html.escape(s['summary_file'])}'>summering</a>"
                 if s.get("summary_file") else "",
                 smilelink=f" · <a href='/logs/file/{html.escape(s['opensmile_file'])}'>openSMILE</a>"
-                if s.get("opensmile_file") else ""))
+                if s.get("opensmile_file") else "",
+                speechlink="".join(f" · {label} (endast lokalt på Pi)"
+                                   for key,label in (("speech_audio_file","tal (WAV)"),("speech_text_file","tal (text)"))
+                                   if s.get(key))))
     csv_link = "<a href='/logs/file/sessions.csv'>sessions.csv (Excel)</a>" \
         if engine.recorder.safe_path("sessions.csv") else "Ingen avslutad session ännu"
     body = f"""<!doctype html><html lang="sv"><head><meta charset="utf-8">
@@ -250,7 +262,7 @@ def log_file(rel: str):
     path = engine.recorder.safe_path(rel)
     if not path:
         raise HTTPException(404, "Filen finns inte")
-    media = {".csv": "text/csv", ".json": "application/json", ".jsonl": "text/plain"}.get(path.suffix, "text/plain")
+    media = {".csv": "text/csv", ".json": "application/json", ".jsonl": "text/plain", ".wav": "audio/wav", ".txt": "text/plain"}.get(path.suffix, "text/plain")
     return FileResponse(path, media_type=f"{media}; charset=utf-8", filename=path.name)
 
 

@@ -59,6 +59,7 @@ data class UiState(
     val localTestSupported: Boolean = false,
     val cameraOffSupported: Boolean = false,
     val localTestActive: Boolean = false,
+    val speechRetentionActive: Boolean = false,
     val localTestNext: Boolean = false,
     val activeLayoutName: String? = null,
 ) {
@@ -232,7 +233,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleStartStop() = AnalysisController.toggle(getApplication(), fromActivity = true)
+    fun stopAnalysis() = AnalysisController.stop(getApplication())
 
     companion object {
         const val POLL_INTERVAL_MS = 3_000L

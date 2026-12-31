@@ -28,6 +28,7 @@ from .pets import PetObserver
 from .layouts import RoomLayout
 from .recorder import SessionRecorder
 from .diagnostics import Sampler
+from .speech_retention import SpeechRetention, save_session
 from .report import ReportWriter
 from .tracker import Track, Tracker
 
@@ -46,6 +47,7 @@ class Engine:
         self.cloud = CloudAdvisor(cfg)
         self.events = EventBus()
         self.recorder = SessionRecorder(cfg)
+        self.speech_retention = SpeechRetention()
         self.events.listeners.append(self.recorder.event)
         self.reports = ReportWriter(cfg, self.cloud)
         self.alerts = EventDetector(cfg, self.events)
@@ -74,7 +76,7 @@ class Engine:
 
     def start(self, mode_key: str, camera_key: str, attraction: bool = False,
               conversation: bool = False, pets: bool = False, layout: dict | None = None,
-              local_test: bool = False) -> None:
+              local_test: bool = False, retain_speech: bool = False) -> None:
         plan = RoomLayout.parse(layout) if layout is not None else None
         if plan is not None:
             mode_key = plan.mode
@@ -116,13 +118,14 @@ class Engine:
         self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation, local_test=local_test)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
                             conversation=conversation, pets=pets, layout=plan.summary() if plan and camera_key != "off" else None, local_test=local_test)
+        self.speech_retention.start(retain_speech and self.cfg.audio_enabled)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
         self._thread.start()
         log.info("START läge=%s kamera=%s", mode_key, camera.describe())
 
-    def stop(self) -> None:
+    def stop(self, save_speech: bool = False) -> None:
         self._stop.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=5)
@@ -139,7 +142,7 @@ class Engine:
             self.pets_active = False
         if was_running:
             self.events.emit("info", "stopped", "Analys stoppad")
-            self._finish_session("stopp")
+            self._finish_session("stopp", save_speech)
             log.info("STOPP")
 
     def shutdown(self) -> None:
@@ -151,6 +154,7 @@ class Engine:
             active = self.running and self.camera is not None
             return {
                 "running": self.running,
+                "speech_retention_active": active and self.speech_retention.enabled,
                 "local_test": {"supported": True, "camera_off_supported": True, "active": active and self.local_test},
                 "layout": {"supported": True, "active": self.layout.summary() if active and self.layout else None},
                 "attraction": bool(active and self.attraction_enabled),
@@ -265,9 +269,12 @@ class Engine:
             self.events.emit("varning", "error", "Analysen avbröts", failure)
             self._finish_session("fel: " + failure)
 
-    def _finish_session(self, reason):
+    def _finish_session(self, reason, save_speech=False):
+        pcm = self.speech_retention.finish(save_speech)
         summary, conversation = self.persona.stop_session()
         self.recorder.stop(reason, summary)
+        if pcm and self.recorder.path:
+            save_session(self.recorder.path, pcm, self.persona.transcriber)
         self.reports.write_later(self.recorder.path, conversation)
         self.local_test = False
 
