@@ -42,3 +42,13 @@ Kör från pi-katalogen:
     ~/prosody-test/.venv/bin/python -u benchmark_prosody.py --threads 3 --repeats 2 --opensmile
 
 Detta gör två körningar av samma 20 s, redovisar kall/varm modellstart och inkluderar separat openSMILE-process om testmiljön finns. Ingen kamera, Hailo eller tjänsteomstart. Detta är inte ett bevis för realtidsprestanda under full belastning.
+
+## Hailo-förstudie – fasta indatastorlekar
+
+Pi har HailoRT 4.23.0. ONNX-inventering: FCPE 45,58 MB (127 noder), embedding 37,76 MB (516 noder), RMVPE 177,24 MB (806 noder, GRU), segmentering 1,47 MB (176 noder, DynamicQuantizeLSTM och If). Alla fyra har dynamiska dimensioner. Kandidatordningen för första parserförsök är FCPE och embedding, inte en garanti för stöd; RMVPE kan behöva delas före GRU, och segmentering behöver sannolikt mer förarbete. Fast dimension ändrar inte i sig operatorstödet.
+
+Från pi-katalogen:
+
+    ~/prosody-test/.venv-onnx-audit/bin/python -u prepare_hailo.py
+
+Skapar lokala kopior i `~/prosody-test/hailo-fixed-candidates` med fast FCPE-indata [1,32000] och embedding [1,200,80]. CPU-paritet jämförs på exakt samma waveform respektive syntetiska 80-dimensionella features. Det senare är inte ett kvalitetstest av talarigenkänning. Fasta input-dimensioner garanterar inte att interna former kan bestämmas eller att Hailo kan kompilera. Inga originalmodeller ändras, inga modeller laddas upp, inga HEF-filer skapas. DFC 3.x för rätt Hailo-8-variant måste anskaffas officiellt; därefter parse, kalibrering, kompilering och faktisk mätning på hårdvaran.
