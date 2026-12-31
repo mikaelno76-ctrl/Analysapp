@@ -81,7 +81,10 @@ class Persona:
             self.active = False
             self.local_test = local_test
             self.visible_tracks = set()
-            self.live_acoustic = LiveAcoustic(self.cfg.use_hailo, on_result=self.recorder.audio_window) if local_test else None
+            self.live_acoustic = LiveAcoustic(
+                self.cfg.use_hailo, on_result=self.recorder.audio_window,
+                on_opensmile=self.recorder.opensmile_window if self.cfg.opensmile_research is True else None,
+            ) if local_test else None
             self.diarization = bool((individuals or local_test) and self.cfg.speaker_diarization and self.voice_embedder)
             self.generation = self.audio.reset_session(self.diarization)
             self.speakers = self._new_speakers()

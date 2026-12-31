@@ -220,14 +220,16 @@ def logs_page(format: str = "html"):
             report = f"<a href='/logs/report/{html.escape(s['file'])}'><b>rapport</b></a> · "
         rows.append(
             "<tr><td>{w}</td><td>{m}</td><td>{min}</td><td>{p}</td><td>{v}</td><td>{e}</td><td>{warn}</td>"
-            "<td>{rep}<a href='/logs/file/{f}'>logg</a>{sumlink}</td></tr>".format(
+            "<td>{rep}<a href='/logs/file/{f}'>logg</a>{sumlink}{smilelink}</td></tr>".format(
                 w=html.escape(when), m=html.escape(sm.get("mode", "pågår" if s.get("active") else "?")),
                 min=sm.get("minutes", ""), p=sm.get("avg_people", ""),
                 v=f"{val:+.2f}" if isinstance(val, (int, float)) else "",
                 e=html.escape(", ".join(sm.get("top_emotions", []))), warn=sm.get("warnings", ""),
                 f=html.escape(s["file"]), rep=report,
                 sumlink=f" · <a href='/logs/file/{html.escape(s['summary_file'])}'>summering</a>"
-                if s.get("summary_file") else ""))
+                if s.get("summary_file") else "",
+                smilelink=f" · <a href='/logs/file/{html.escape(s['opensmile_file'])}'>openSMILE</a>"
+                if s.get("opensmile_file") else ""))
     csv_link = "<a href='/logs/file/sessions.csv'>sessions.csv (Excel)</a>" \
         if engine.recorder.safe_path("sessions.csv") else "Ingen avslutad session ännu"
     body = f"""<!doctype html><html lang="sv"><head><meta charset="utf-8">

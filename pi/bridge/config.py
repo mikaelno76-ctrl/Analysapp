@@ -100,6 +100,7 @@ class Config:
     alert_mood_shift: float = 0.3         # så stor valensändring på 20 s ger "stämningsskifte"
 
     # --- Test ---
+    opensmile_research: bool = False  # endast lokalt helhetstest; kräver lämplig licens
     demo_source: str = ""   # sökväg till en video, eller "synthetic". Ersätter alla kameror.
 
     def __post_init__(self):

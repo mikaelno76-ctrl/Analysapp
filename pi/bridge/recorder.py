@@ -39,6 +39,7 @@ class SessionRecorder:
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._fh = None
+        self._smile_fh = None
         self.path: Path | None = None
         self._cleanup()
 
@@ -62,6 +63,21 @@ class SessionRecorder:
             self._attraction = attraction
             self._local_test = local_test
             self._last_audio_window = 0
+            self._smile_written = 0
+            self._smile_last = 0
+            if local_test and self.cfg.opensmile_research is True:
+                try:
+                    self._smile_fh = self.path.with_suffix(".opensmile.ndjson").open("x", encoding="utf-8")
+                    self._write_smile({"type": "start", "time": now.isoformat(timespec="seconds"),
+                                       "session": self.path.name, "source": "openSMILE",
+                                       "feature_set": "eGeMAPSv02", "feature_level": "Functionals",
+                                       "schema_version": 1, "sample_rate_hz": 16000,
+                                       "note": "Local research; relative sample offsets; speaker labels local to each 20 s window. No emotion labels."})
+                except OSError:
+                    log.exception("Kunde inte öppna openSMILE-logg")
+                    if self._smile_fh:
+                        self._smile_fh.close()
+                    self._smile_fh = None
             self._last_write = 0.0
             self._n = 0
             self._people_sum = 0
@@ -128,6 +144,21 @@ class SessionRecorder:
                 self._write({"type": "audio_window", **window})
                 self._last_audio_window = window["window"]
 
+    def _write_smile(self, row: dict) -> None:
+        self._smile_fh.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+        self._smile_fh.flush()
+
+    def opensmile_window(self, row: dict) -> None:
+        with self._lock:
+            if not self._smile_fh or row["window"] <= self._smile_last:
+                return
+            try:
+                self._write_smile({"type": "window", **row})
+                self._smile_last = row["window"]
+                self._smile_written += 1
+            except (OSError, ValueError):
+                log.exception("Kunde inte skriva openSMILE-fönster")
+
     def event(self, ev: dict) -> None:
         with self._lock:
             if not self._fh:
@@ -166,6 +197,18 @@ class SessionRecorder:
             window = (summary.get("live_acoustic") or {}).get("latest")
             if self._local_test and window and window["window"] > self._last_audio_window:
                 self._write({"type": "audio_window", **window})
+            if self._smile_fh:
+                try:
+                    progress = summary.get("live_acoustic") or {}
+                    self._write_smile({"type": "stop", "time": end.isoformat(timespec="seconds"),
+                                       "reason": reason, "written_windows": self._smile_written,
+                                       "pipeline": {k: progress.get(k) for k in
+                                                    ("completed", "dropped", "pending", "inflight", "failed", "partial_s")}})
+                except OSError:
+                    log.exception("Kunde inte avsluta openSMILE-logg")
+                finally:
+                    self._smile_fh.close()
+                    self._smile_fh = None
             self._write({"type": "stop", **summary})
             self._fh.close()
             self._fh = None
@@ -180,6 +223,9 @@ class SessionRecorder:
         out = []
         for f in sorted(self.root.glob("*/session_*.jsonl"), reverse=True):
             item = {"file": str(f.relative_to(self.root)), "size_kb": round(f.stat().st_size / 1024, 1)}
+            smile = f.with_suffix(".opensmile.ndjson")
+            if smile.is_file():
+                item["opensmile_file"] = str(smile.relative_to(self.root))
             s = f.with_suffix(".summary.json")
             if s.exists():
                 try:
