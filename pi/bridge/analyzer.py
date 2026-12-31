@@ -80,13 +80,15 @@ class Engine:
             mode_key = plan.mode
         if mode_key not in MODES:
             raise ValueError(f"Okänt läge: {mode_key}")
+        if camera_key == "off" and not local_test:
+            raise ValueError("Kamera av kräver lokalt helhetstest med samtycke")
         if local_test:
             if camera_key == "thermal_cam" or not self.cfg.audio_enabled:
-                raise ValueError("Helhetstest kräver vanlig kamera och ljud")
+                raise ValueError("Helhetstest kräver ljud; välj vanlig kamera eller kamera av")
             if self.persona.enroll["collecting"]:
                 raise ValueError("Avsluta profilinlärningen först")
             attraction = conversation = False
-            pets = self.pets.net is not None
+            pets = self.pets.net is not None and camera_key != "off"
         if conversation and not (MODES[mode_key].report_individuals and self.cfg.audio_enabled and self.cloud.enabled):
             raise ValueError("AI-samtalsminne kräver dialog eller möte, ljud och en aktiv molnnyckel")
         if pets and (self.pets.net is None or camera_key == "thermal_cam"):
@@ -102,7 +104,7 @@ class Engine:
             raise
         with self._lock:
             self.camera, self.mode = camera, MODES[mode_key]
-            self.layout = plan
+            self.layout = plan if camera_key != "off" else None
             self.attraction_enabled = attraction
             self.local_test = local_test
             self.running, self.started_at, self.last_error = True, time.time(), None
@@ -113,7 +115,7 @@ class Engine:
         self.cloud.reset_session()
         self.persona.start_session(individuals=MODES[mode_key].report_individuals, conversation=conversation, local_test=local_test)
         self.recorder.start(mode_key, camera_key, camera.device, attraction=self.attraction_enabled,
-                            conversation=conversation, pets=pets, layout=plan.summary() if plan else None, local_test=local_test)
+                            conversation=conversation, pets=pets, layout=plan.summary() if plan and camera_key != "off" else None, local_test=local_test)
         self.events.emit("info", "started", "Analys startad", f"{MODES[mode_key].label} · {camera.describe()}")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="analys", daemon=True)
@@ -149,7 +151,7 @@ class Engine:
             active = self.running and self.camera is not None
             return {
                 "running": self.running,
-                "local_test": {"supported": True, "active": active and self.local_test},
+                "local_test": {"supported": True, "camera_off_supported": True, "active": active and self.local_test},
                 "layout": {"supported": True, "active": self.layout.summary() if active and self.layout else None},
                 "attraction": bool(active and self.attraction_enabled),
                 "mode": self.mode.key if self.mode and active else None,
@@ -194,10 +196,11 @@ class Engine:
                 if frame is None and not self.local_test:
                     continue
                 if frame is None:
-                    tracker.update([])
-                    self.persona.process_faces(None, time.monotonic(), [])
-                    self.persona.observe_mouths(None, time.monotonic(), [])
-                    result, drawn = {"kind": "faces", "people_count": 0, "group": None, "persons": [],
+                    if camera.key != "off":
+                        tracker.update([])
+                        self.persona.process_faces(None, time.monotonic(), [])
+                        self.persona.observe_mouths(None, time.monotonic(), [])
+                    result, drawn = {"kind": "audio" if camera.key == "off" else "faces", "people_count": 0, "group": None, "persons": [],
                                      **self.persona.audio_snapshot(time.monotonic())}, None
                 elif camera.is_thermal:
                     result, drawn = self._analyze_thermal(frame, thermal_history)
@@ -230,7 +233,7 @@ class Engine:
             result.update(type="analysis", mode=mode.key, camera=camera.key, detector=self.detector.name,
                           fps=round(self.fps, 1), time=round(time.time(), 2))
             if sampler is not None:
-                result['diagnostics'] = sampler.sample(now, frame, round(self.fps, 1))
+                result['diagnostics'] = sampler.sample(now, frame, round(self.fps, 1), camera_enabled=camera.key != "off")
             preview = None
             if drawn is not None and now - last_preview > 0.2:
                 last_preview = now

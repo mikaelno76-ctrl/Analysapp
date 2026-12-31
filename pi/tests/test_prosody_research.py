@@ -44,3 +44,16 @@ class ResearchTest(unittest.TestCase):
         self.assertEqual(second.setup['rmvpe'],0.)
         second.errors['fcpe']='missing'
         self.assertIsNot(cache('a'),second)
+
+    def test_detail_grid_distinguishes_unvoiced_and_missing(self):
+        class Fake:
+            def __init__(self,root):
+                self.sessions={"rmvpe":None}
+                self.setup=dict.fromkeys(p.MODELS,0)
+                self.errors={}
+            def run(self,name,x):
+                return np.array([100.,0.,np.nan])
+        r=p.analyze(np.zeros(32000),[dict(start=0,end=2,speaker=1)],factory=Fake,include_tracks=True)
+        m=r["windows"][0]["models"]["rmvpe"]
+        self.assertEqual(m["f0_grid_s"], .01)
+        self.assertEqual(m["f0_hz"], [100.,0.,None])

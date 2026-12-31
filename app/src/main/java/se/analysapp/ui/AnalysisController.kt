@@ -53,9 +53,10 @@ object AnalysisController {
                 connection = Connection.CONNECTED,
                 running = running,
                 mode = if (running) AnalysisMode.entries.firstOrNull { it.apiValue == st.mode } ?: s.mode else s.selectedProfile?.mode ?: s.mode,
-                camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else s.selectedProfile?.source ?: s.camera,
+                camera = if (running) CameraSource.entries.firstOrNull { it.apiValue == st.camera } ?: s.camera else if (s.camera == CameraSource.OFF) s.camera else s.selectedProfile?.source ?: s.camera,
                 layoutSupported = st.layoutSupported,
                 localTestSupported = st.localTestSupported,
+                cameraOffSupported = st.cameraOffSupported,
                 localTestActive = running && st.localTestActive,
                 localTestNext = !running && s.localTestNext,
                 activeLayoutName = if (running) st.activeLayoutName else null,
@@ -133,9 +134,13 @@ object AnalysisController {
                     applyStatus(status.value)
                     val s = mutableState.value
                     val result = if (s.running) api.stop() else {
+                        if (s.camera == CameraSource.OFF && (!s.localTestNext || !s.cameraOffSupported)) {
+                            mutableState.update { it.copy(message = "Kamera av kräver lokalt helhetstest med samtycke och uppdaterad Pi", isError = true) }
+                            return@withLock
+                        }
                         if (s.localTestNext && (!fromActivity || !appVisible.value || !s.localTestSupported ||
                                 !AppSettings.audioEnabled.value || s.camera == CameraSource.THERMAL)) {
-                            mutableState.update { it.copy(message = "Helhetstest kräver synlig app, mikrofon, vanlig kamera och ny Pi-version", isError = true) }
+                            mutableState.update { it.copy(message = "Helhetstest kräver synlig app, mikrofon och ny Pi-version (ej värmekamera)", isError = true) }
                             return@withLock
                         }
                         if (!s.localTestNext && s.conversationNext && (s.conversationAvailable != true ||
@@ -156,7 +161,7 @@ object AnalysisController {
                         // Consume this choice even if the response is lost.
                         mutableState.update { it.copy(conversationNext = false, petsNext = false, localTestNext = false) }
                         api.start(s.mode, s.camera, AppSettings.attractionEnabled.value && !s.localTestNext,
-                            s.conversationNext && !s.localTestNext, s.petsNext && !s.localTestNext, s.selectedProfile, s.localTestNext)
+                            s.conversationNext && !s.localTestNext, s.petsNext && !s.localTestNext, if (s.camera == CameraSource.OFF) null else s.selectedProfile, s.localTestNext)
                     }
                     when (result) {
                         is ApiResult.Ok -> mutableState.update { it.copy(

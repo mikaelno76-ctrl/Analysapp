@@ -57,6 +57,7 @@ data class UiState(
     val selectedProfileId: String? = null,
     val layoutSupported: Boolean = false,
     val localTestSupported: Boolean = false,
+    val cameraOffSupported: Boolean = false,
     val localTestActive: Boolean = false,
     val localTestNext: Boolean = false,
     val activeLayoutName: String? = null,
@@ -110,6 +111,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectCamera(camera: CameraSource) {
         if (_state.value.running || _state.value.busy) return
+        if (camera == CameraSource.OFF) {
+            if (_state.value.cameraOffSupported) _state.update { it.copy(camera = camera, petsNext = false, conversationNext = false) }
+            return
+        }
         _state.value.selectedProfile?.let { updateProfile(it.copy(source = camera)); return }
         AppSettings.saveCamera(getApplication(), camera)
         _state.update { it.copy(camera = camera, petsNext = if (camera == CameraSource.THERMAL) false else it.petsNext) }
@@ -143,7 +148,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (s.running || s.busy || s.profiles.size >= 20) return
         var n = 1
         while (s.profiles.any { it.name == "Konfiguration $n" }) n++
-        val profile = RoomProfile(name = "Konfiguration $n", source = s.camera)
+        val profile = RoomProfile(name = "Konfiguration $n", source = if (s.camera == CameraSource.OFF) AppSettings.savedCamera(getApplication()) else s.camera)
         saveProfiles(s.profiles + profile, profile.id)
     }
 

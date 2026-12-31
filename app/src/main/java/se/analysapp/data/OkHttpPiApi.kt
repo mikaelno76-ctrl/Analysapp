@@ -33,6 +33,7 @@ class OkHttpPiApi(
         val layout = json?.optJSONObject("layout")
         PiStatus(
             localTestSupported = json?.optJSONObject("local_test")?.optBoolean("supported") ?: false,
+            cameraOffSupported = json?.optJSONObject("local_test")?.optBoolean("camera_off_supported") ?: false,
             localTestActive = json?.optJSONObject("local_test")?.optBoolean("active") ?: false,
             layoutSupported = layout?.optBoolean("supported") ?: false,
             activeLayoutName = layout?.optJSONObject("active")?.str("name"),

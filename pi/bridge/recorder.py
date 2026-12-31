@@ -121,6 +121,13 @@ class SessionRecorder:
                 self._val_n += 1
                 self._dominant[g["dominant"]] += 1
 
+    def audio_window(self, window: dict) -> None:
+        """Write every finished local window immediately, rather than polling latest."""
+        with self._lock:
+            if self._fh and self._local_test and window["window"] > self._last_audio_window:
+                self._write({"type": "audio_window", **window})
+                self._last_audio_window = window["window"]
+
     def event(self, ev: dict) -> None:
         with self._lock:
             if not self._fh:

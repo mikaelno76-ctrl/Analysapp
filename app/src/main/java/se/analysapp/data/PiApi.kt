@@ -29,6 +29,7 @@ data class PiStatus(
     val layoutSupported: Boolean = false,
     val activeLayoutName: String? = null,
     val localTestSupported: Boolean = false,
+    val cameraOffSupported: Boolean = false,
     val localTestActive: Boolean = false,
     val raw: String = "",
 )

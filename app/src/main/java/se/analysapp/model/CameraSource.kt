@@ -15,4 +15,5 @@ enum class CameraSource(
     PHONE("phone_v4l2", "Telefonens kamera", "Telefonen som kamera via USB"),
     USB_CAM("usb_cam", "USB-webbkamera", "Separat kamera kopplad till Pi:n"),
     THERMAL("thermal_cam", "Värmekamera", "Värmebild istället för vanlig bild"),
+    OFF("off", "Kamera av", "Bara ljud i lokalt helhetstest"),
 }

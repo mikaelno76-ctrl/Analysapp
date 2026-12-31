@@ -16,8 +16,9 @@ WINDOW_BYTES = WINDOW_SECONDS * SR * 2
 
 
 class LiveAcoustic:
-    def __init__(self, hailo=True, analyze=audio_lab.analyze, root=None):
+    def __init__(self, hailo=True, analyze=audio_lab.analyze, root=None, on_result=None):
         self.hailo, self.analyze = hailo, analyze
+        self.on_result = on_result
         self.root = Path(root) if root else Path.home() / 'hailo-audio-test'
         self.lock = threading.Lock()
         self.jobs = queue.Queue(maxsize=1)
@@ -25,6 +26,7 @@ class LiveAcoustic:
         self.closed = False
         self.index = self.completed = self.dropped = self.failed = 0
         self.latest = None
+        self.inflight = None
         self.status_message = 'Samlar första 20 sekunderna ljud'
         threading.Thread(target=self.worker, daemon=True, name='ljudfönster').start()
 
@@ -54,10 +56,11 @@ class LiveAcoustic:
             with self.lock:
                 if self.closed:
                     return
+                self.inflight = idx
                 self.status_message = f'Analyserar ljudfönster {idx}'
             try:
                 if self.analyze is audio_lab.analyze:
-                    result = self.analyze(pcm, self.root, 0, .7, self.hailo, pitch_factory=cache)
+                    result = self.analyze(pcm, self.root, 0, .7, self.hailo, pitch_factory=cache, include_tracks=True)
                 else:
                     result = self.analyze(pcm, self.root, 0, .7, self.hailo)
                 counts = Counter(s['label'] for s in result['sounds'])
@@ -68,30 +71,52 @@ class LiveAcoustic:
                 for key in ('sherpa_threads', 'sherpa_s'):
                     if key in result:
                         summary[key] = result[key]
+                detail = dict(summary)
+                for key in ('segments', 'sample_rate_hz', 'expected', 'threshold', 'model_sources', 'sound_processing_s'):
+                    if key in result:
+                        detail[key] = result[key]
+                detail['speaker_metrics'] = result['speakers']
+                detail['sound_events'] = result['sounds']
                 if 'prosody_diagnostics' in result:
-                    summary['prosody_diagnostics'] = result['prosody_diagnostics']
+                    d = result['prosody_diagnostics']
+                    detail['prosody_diagnostics'] = d
+                    # Keep high-resolution tracks in the report, not each live WS message.
+                    summary['prosody_diagnostics'] = dict(d, windows=[
+                        dict(w, models={n: {k: v for k, v in m.items() if k != 'f0_hz'}
+                                       for n, m in w.get('models', {}).items()})
+                        for w in d.get('windows', [])])
                 with self.lock:
                     if not self.closed:
+                        if self.on_result:
+                            self.on_result(detail)
                         self.latest = summary
                         self.completed += 1
+                        self.inflight = None
                         self.status_message = 'Senaste färdiga ljudfönster'
             except Exception:
                 log.exception('Lokalt ljudfönster misslyckades')
                 with self.lock:
                     if not self.closed:
                         self.failed += 1
+                        self.inflight = None
                         self.status_message = 'Ljudfönster misslyckades – kontrollera modeller och Pi-logg'
+
+    def _snapshot_locked(self):
+        return {'status': self.status_message, 'completed': self.completed, 'dropped': self.dropped,
+                'pending': self.jobs.qsize(), 'inflight': self.inflight, 'failed': self.failed,
+                'partial_s': round(len(self.buf)/(SR*2), 1), 'latest': self.latest}
 
     def snapshot(self):
         with self.lock:
-            return {'status': self.status_message, 'completed': self.completed, 'dropped': self.dropped,
-                    'pending': self.jobs.qsize(), 'failed': self.failed, 'partial_s': round(len(self.buf)/(SR*2), 1), 'latest': self.latest}
+            return self._snapshot_locked()
 
     def close(self):
         with self.lock:
+            final = self._snapshot_locked()
             self.closed = True
             self.buf.clear()
             while True:
                 try: self.jobs.get_nowait()
                 except queue.Empty: break
             self.jobs.put_nowait(None)
+            return final

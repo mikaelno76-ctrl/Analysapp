@@ -52,3 +52,9 @@ Från pi-katalogen:
     ~/prosody-test/.venv-onnx-audit/bin/python -u prepare_hailo.py
 
 Skapar lokala kopior i `~/prosody-test/hailo-fixed-candidates` med fast FCPE-indata [1,32000] och embedding [1,200,80]. CPU-paritet jämförs på exakt samma waveform respektive syntetiska 80-dimensionella features. Det senare är inte ett kvalitetstest av talarigenkänning. Fasta input-dimensioner garanterar inte att interna former kan bestämmas eller att Hailo kan kompilera. Inga originalmodeller ändras, inga modeller laddas upp, inga HEF-filer skapas. DFC 3.x för rätt Hailo-8-variant måste anskaffas officiellt; därefter parse, kalibrering, kompilering och faktisk mätning på hårdvaran.
+
+## Huvudvyn – ljud med kamera av
+
+Välj lokalt helhetstest med samtycke, välj kamera av om så önskas och starta via huvudvyn. Kamera av öppnar ingen videoenhet, även i demokonfiguration; kräver ny Pi och ny APK. Kamerabortfall räknas inte när kameran avsiktligt är av. Stoppa innan kamerakälla ändras. Vanlig analys och eventuell aktiv tjänst installeras inte om automatiskt. Ingen ljud- eller videofil sparas i sessionsloggen.
+
+JSONL skriver färdiga ljudfönster direkt: Sherpas tidssegment och grupper (lokala per fönster), modellvägar/metod/backend, trådantal och tider, heuristiska akustiska mått per grupp, YAMNet-händelser med råpoäng, prosodimodellernas jämförelser och individuella F0-värden på gemensamt 10 ms-rutnät i valda avsnitt (0 = otonande/utanför valt F0-område, null = saknad ram). Detaljerade F0-serier går bara till loggen, inte livepanelen. Inga röstvektorer, råmedia, transkript eller molnanrop tillkommer. Mätvärden är inte säkra slutsatser om känslor eller avsikter.

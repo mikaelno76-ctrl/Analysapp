@@ -84,7 +84,7 @@ def summarize_log(path: Path) -> str | None:
     stop = next((r for r in rows if r.get("type") == "stop"), {})
     out = [f"Start: {start.get('time', '?').replace('T', ' ')}. Läge: {start.get('mode', '?')}. "
            f"Längd: {stop.get('minutes', '?')} minuter."]
-    if ticks:
+    if ticks and start.get("camera") != "off":
         out.append(f"Antal personer i bild: som mest {max(r['n'] for r in ticks)}.")
 
     with_v = [r for r in ticks if "v" in r]
@@ -170,10 +170,22 @@ def summarize_log(path: Path) -> str | None:
         out.extend(["", *diagnostics.section(ticks, windows, stop)])
         out.extend(["", "Lokalt helhetstest – endast observerbara signaler.",
                     "Talarantal per fönster, inte unika personer under hela sessionen."])
+        if start.get("camera") == "off":
+            out.append("Kamera avsiktligt avstängd – inga bildmått.")
         for r in windows:
             out.append(f"  {r['from_s']} s: {r['speakers']} talargrupper, uppskattat överlapp {r['overlap_s']} s, ljud: {r['sounds']}")
             if "sherpa_threads" in r:
                 out.append(f"    Sherpa: {r['sherpa_threads']} trådar, {r.get('sherpa_s')} s.")
+            for name, source in (r.get("model_sources") or {}).items():
+                out.append(f"    Källa {name}: {source}")
+            for seg in r.get("segments", []):
+                out.append(f"    Sherpa +{seg['start']}–{seg['end']} s, talargrupp {seg['speaker']}.")
+            for m in r.get("speaker_metrics", []):
+                if "speaker" in m:
+                    out.append(f"    Grova akustiska mått (ej facit) grupp {m['speaker']}: {m}")
+            for ev in r.get("sound_events", []):
+                if "at" in ev and "score" in ev:
+                    out.append(f"    YAMNet +{ev['at']} s: {ev['label']}, råpoäng {ev['score']} (ej sannolikhet).")
             d = r.get("prosody_diagnostics") or {}
             if d:
                 out.append(f"    Prosodilabb: {d.get('status')}, {d.get('sampled_seconds', 0)} s urval. Återanvända modeller: {d.get('models_reused', False)}.")

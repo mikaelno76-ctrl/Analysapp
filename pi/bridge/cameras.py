@@ -361,7 +361,22 @@ class DemoCamera(CameraSource):
             self.cap = None
 
 
+class DisabledCamera(CameraSource):
+    """Explicit audio-only source; never opens a video device or starts scrcpy."""
+    key = "off"
+
+    def open(self):
+        self.device = "avstängd"
+
+    def read(self):
+        return None
+
+    def close(self):
+        pass
+
+
 CAMERAS: dict[str, type[CameraSource]] = {
+    "off": DisabledCamera,
     "phone_v4l2": PhoneCamera,
     "usb_cam": UsbCamera,
     "thermal_cam": ThermalCamera,
@@ -371,6 +386,8 @@ CAMERAS: dict[str, type[CameraSource]] = {
 def create_camera(key: str, cfg: Config) -> CameraSource:
     if key not in CAMERAS:
         raise ValueError(f"Okänd kamera: {key}")
+    if key == "off":
+        return DisabledCamera(cfg)
     if cfg.demo_source:
         return DemoCamera(cfg, key)
     return CAMERAS[key](cfg)

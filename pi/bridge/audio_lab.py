@@ -125,7 +125,7 @@ def sherpa_threads(threads=None):
 
 
 def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, hailo: bool = True,
-            *, threads=None, pitch_factory=prosody_research.PitchModels):
+            *, threads=None, pitch_factory=prosody_research.PitchModels, include_tracks=False):
     if len(pcm) % 2 or not 2*SR*2 <= len(pcm) <= MAX_BYTES:
         raise ValueError('Spela in mellan 2 och 120 sekunder')
     if not 0 <= expected <= 8 or not .3 <= threshold <= .9:
@@ -155,6 +155,7 @@ def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, ha
     segments = parse_segments(output.stdout, duration) or parse_segments(output.stderr, duration)
     speakers, overlap = exclusive_metrics(segments, x)
     sound_status, sounds = 'av', []
+    sound_start = time.monotonic()
     if hailo:
         try:
             sounds = sound_events(root, x)
@@ -162,12 +163,18 @@ def analyze(pcm: bytes, root: Path, expected: int = 0, threshold: float = .7, ha
         except Exception:
             log.exception('Ljudlabbet: Hailo-ljudhändelser otillgängliga')
             sound_status = 'otillgänglig – talanalysen är klar ändå'
+    sound_s = round(time.monotonic() - sound_start, 3)
     try:
-        research = prosody_research.analyze(x, segments, factory=pitch_factory)
+        research = prosody_research.analyze(x, segments, factory=pitch_factory, include_tracks=include_tracks)
     except Exception:
         log.exception('Prosodilabbet otillgängligt')
         research = {'status': 'unavailable', 'windows': [], 'models': {}}
     return {'sherpa_threads': threads, 'sherpa_s': sherpa_s, 'prosody_diagnostics': research, 'duration': round(duration, 2), 'processing_s': round(time.monotonic()-started, 2),
             'segments': segments, 'speakers': speakers, 'overlap_seconds': overlap,
             'sound_status': sound_status, 'sounds': sounds,
-            'expected': expected, 'threshold': threshold}
+            'expected': expected, 'threshold': threshold,
+            'sound_processing_s': sound_s, 'sample_rate_hz': SR,
+            'model_sources': {'segmentation': 'sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx (CPU)',
+                              'embedding': 'embedding.onnx (CPU)', 'legacy_acoustics': 'bridge.audio.prosody (CPU; heuristic)',
+                              'sound_events': 'yamnet.hef (Hailo)' if sound_status == 'Hailo-8' else sound_status,
+                              'rmvpe': 'rmvpe.onnx (CPU)', 'fcpe': 'fcpe.onnx (CPU)', 'praat': 'Praat autocorrelation (CPU)'}}

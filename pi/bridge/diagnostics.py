@@ -14,7 +14,7 @@ class Sampler:
         self.last = -float("inf")
         self.cpu_pct = self.temp_c = None
 
-    def sample(self, now, frame, fps):
+    def sample(self, now, frame, fps, camera_enabled=True):
         # Read system counters at most once per second; camera state is current.
         if now - self.last >= 1:
             self.last = now
@@ -33,7 +33,7 @@ class Sampler:
             except (OSError, ValueError):
                 pass
         level = None if frame is None else round(float(frame[::16, ::16].mean()), 1)
-        return {"frame_present": frame is not None, "mean_pixel": level,
+        return {"camera_enabled": camera_enabled, "frame_present": frame is not None if camera_enabled else None, "mean_pixel": level,
                 "dark_frame": None if level is None else level < 20,
                 "loop_fps": fps, "cpu_pct": self.cpu_pct, "thermal_zone0_c": self.temp_c}
 
@@ -42,9 +42,13 @@ def section(ticks, windows, stop):
     out = ["Diagnostik – sammanställning (lokalt, utan tolkning av känslor)."]
     samples = [r["diagnostics"] for r in ticks if isinstance(r.get("diagnostics"), dict)]
     if samples:
-        present = sum(s.get("frame_present") is True for s in samples)
-        dark = sum(s.get("dark_frame") is True for s in samples)
-        out.append(f"Kamerastickprov: {len(samples)}, bild saknas {len(samples)-present}, mörka bilder {dark}/{present} (medelpixel <20/255).")
+        camera_samples = [s for s in samples if s.get("camera_enabled", True)]
+        if camera_samples:
+            present = sum(s.get("frame_present") is True for s in camera_samples)
+            dark = sum(s.get("dark_frame") is True for s in camera_samples)
+            out.append(f"Kamerastickprov: {len(camera_samples)}, bild saknas {len(camera_samples)-present}, mörka bilder {dark}/{present} (medelpixel <20/255).")
+        if len(camera_samples) != len(samples):
+            out.append(f"Kamera avsiktligt avstängd: {len(samples)-len(camera_samples)} stickprov (inte kamerabortfall).")
         for key, label, unit in [("loop_fps","Analysloop","fps"),("cpu_pct","System-CPU","%"),("thermal_zone0_c","Temperatur zon 0","°C")]:
             vals = [s[key] for s in samples if number(s.get(key))]
             if vals:
@@ -53,6 +57,10 @@ def section(ticks, windows, stop):
         out.append("Inga kamerastickprov med diagnostik.")
     live = stop.get("live_acoustic") or {}
     out.append(f"Ljudfönster: {len(windows)} loggade; färdiga {live.get('completed','?')}, tappade {live.get('dropped','?')}, fel {live.get('failed','?')}, köade {live.get('pending','?')} vid stopp.")
+    if live.get("inflight") is not None:
+        out.append(f"Ljudfönster {live['inflight']} var under bearbetning vid stopp; ej färdigställt.")
+    if number(live.get("partial_s")) and live["partial_s"] > 0:
+        out.append(f"Ofullständigt ljudfönster vid stopp: {live['partial_s']} s (inte analyserat).")
     if number(live.get("completed")) and live["completed"] > len(windows):
         out.append(f"OBS: {live['completed']-len(windows)} färdiga ljudfönster saknas i loggen.")
     rtfs = [w["processing_s"]/w["duration"] for w in windows if number(w.get("processing_s")) and number(w.get("duration")) and w["duration"] > 0]

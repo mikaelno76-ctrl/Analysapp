@@ -163,7 +163,7 @@ def agreement(a,b):
             'voicing_agree_pct':round(float(np.mean((a[valid]>0)==(b[valid]>0))*100),1) if valid.any() else None,
             'within_50_cents_pct':round(float(np.mean(abs(1200*np.log2(a[both]/b[both]))<=50)*100),1) if both.any() else None}
 
-def analyze(x,segments,root=None, factory=PitchModels):
+def analyze(x,segments,root=None, factory=PitchModels, include_tracks=False):
     root=Path(root) if root else Path.home()/'prosody-test'
     windows=select_windows(segments,len(x)/SR)
     result={'status':'no_eligible_windows','windows':[],'models':{},'sampled_seconds':0,
@@ -187,6 +187,9 @@ def analyze(x,segments,root=None, factory=PitchModels):
                 track=models.run(n,clip)
                 tracks[n]=track
                 row['models'][n]=stats(track)
+                if include_tracks:
+                    row['models'][n]['f0_grid_s'] = HOP
+                    row['models'][n]['f0_hz'] = [round(float(f), 2) if np.isfinite(f) else None for f in track]
                 for k in ('valid_frames','voiced_frames'):
                     result['models'][n][k]+=row['models'][n][k]
             except Exception as e:

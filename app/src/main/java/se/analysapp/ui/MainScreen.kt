@@ -10,6 +10,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,20 +84,20 @@ fun MainScreen(
     ) {
         StatusBar(state)
 
-        // Live-panelen först när analysen kör – det är då den är intressant.
-        if (state.running && live != null) {
-            LivePanel(live)
-        }
-
         if (state.localTestSupported) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = if (state.running) state.localTestActive else state.localTestNext,
                     onCheckedChange = onLocalTest, enabled = !locked)
                 Column(Modifier.weight(1f)) {
                     Text("Lokalt helhetstest · alla deltagare samtycker", color = Color.White, fontSize = 16.sp)
-                    Text("Kamera + röstobservationer + ljudhändelser. Ingen moln-AI, ingen profilinlärning. " +
-                        "Avslutas om appen lämnas. Anonyma testmått sparas i Pi-loggen.", color = Muted, fontSize = 13.sp)
+                    Text("Ljud med eller utan kamera + ljudhändelser. Ingen moln-AI, ingen profilinlärning. " +
+                        "Avslutas om appen lämnas. Mätvärden sparas i Pi-loggen; inget inspelat ljud eller video.", color = Muted, fontSize = 13.sp)
                 }
+            }
+            if (state.cameraOffSupported || state.camera == CameraSource.OFF) {
+                SelectRow(title = "Kamera av – bara ljud", subtitle = if (state.camera == CameraSource.OFF) "Valt; kräver samtycke ovan. Välj kamerakälla nedan för att slå på bild igen." else "Ingen videoenhet öppnas. Samma detaljerade ljudlogg.",
+                    selected = state.camera == CameraSource.OFF, enabled = !locked && state.cameraOffSupported,
+                    onClick = { onCamera(CameraSource.OFF) })
             }
             if (state.localTestActive) Text("● HELHETSTEST PÅGÅR", color = Red, fontWeight = FontWeight.Bold)
         }
@@ -103,6 +107,10 @@ fun MainScreen(
             enabled = state.connection == Connection.CONNECTED && !state.busy,
             onClick = onStartStop,
         )
+
+        if (state.running && live != null) {
+            LivePanel(live)
+        }
 
         state.message?.let {
             Text(
@@ -128,7 +136,7 @@ fun MainScreen(
         }
 
         Section("Kamerakälla") {
-            CameraSource.entries.forEach { cam ->
+            CameraSource.entries.filter { it != CameraSource.OFF }.forEach { cam ->
                 SelectRow(title = cam.label, subtitle = cam.description,
                     selected = cam == state.camera, enabled = !locked, onClick = { onCamera(cam) })
             }
@@ -263,13 +271,13 @@ fun MainScreen(
                 Switch(
                     checked = if (state.running) state.petsActive else state.petsNext,
                     onCheckedChange = onPets,
-                    enabled = !locked && ((state.petsAvailable == true && state.camera != CameraSource.THERMAL) || state.petsNext),
+                    enabled = !locked && ((state.petsAvailable == true && state.camera != CameraSource.THERMAL && state.camera != CameraSource.OFF) || state.petsNext),
                 )
             }
             val note = when {
                 state.petsAvailable == null -> "Uppdatera Pi:n"
                 state.petsAvailable == false -> "Installera husdjursmodellen på Pi:n"
-                state.camera == CameraSource.THERMAL -> "Kräver vanlig kamera"
+                state.camera == CameraSource.THERMAL || state.camera == CameraSource.OFF -> "Kräver vanlig kamera"
                 state.petsActive -> state.petsMessage
                 else -> "Gäller nästa session"
             }
@@ -423,23 +431,32 @@ private fun LivePanel(a: LiveAnalysis) {
 
         if (a.liveAcoustic != null) {
             Text("Lokalt helhetstest", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Text("${a.peopleCount} synliga bildspår · ${fmt(a.fps)} fps", color = Muted)
-            if (a.peopleCount == 0) Text("Inga ansikten syns – ljudanalysen fortsätter", color = Amber)
-            else Text(a.persons.joinToString(" · ") { it.label }, color = Muted)
+            if (a.kind == "audio") Text("Kamera av · endast ljudanalys", color = Muted)
+            else {
+                Text("${a.peopleCount} synliga bildspår · ${fmt(a.fps)} fps", color = Muted)
+                if (a.peopleCount == 0) Text("Inga ansikten syns – ljudanalysen fortsätter", color = Amber)
+                else Text(a.persons.joinToString(" · ") { it.label }, color = Muted)
+            }
             a.diagnostics?.let { d ->
                 fun value(k: String) = if (d.isNull(k)) "–" else d.optString(k)
                 val cameraState = if (!d.optBoolean("frame_present")) "bild saknas" else if (d.optBoolean("dark_frame")) "mörk bild" else "bild finns"
-                Text("Kamera: $cameraState · medelpixel ${value("mean_pixel")}/255", color = Muted)
+                if (a.kind != "audio") Text("Kamera: $cameraState · medelpixel ${value("mean_pixel")}/255", color = Muted)
                 Text("CPU ${value("cpu_pct")}% · temperatur ${value("thermal_zone0_c")} °C", color = Muted)
             }
-            AudioRows(a)
+            var expanded by remember { mutableStateOf(false) }
             val info = a.liveAcoustic
             Text(info.optString("status"), color = Color.White)
             Text("Färdiga fönster: ${info.optInt("completed")} · överhoppade: ${info.optInt("dropped")} · fel: ${info.optInt("failed")} · kö: ${info.optInt("pending")}", color = Muted)
             info.optJSONObject("latest")?.let { w ->
                 Text("Senaste 20 s: ${w.optInt("speakers")} talargrupper · uppskattat överlapp ${w.optDouble("overlap_s")} s", color = Color.White)
                 Text("Ljudmodell: ${w.optString("sound_status")} · ${w.optDouble("processing_s")} s beräkning", color = Muted)
-                w.optJSONObject("prosody_diagnostics")?.let { ProsodyDiagnostics(it) }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Dölj modelldetaljer" else "Visa modelldetaljer")
+                }
+                if (expanded) {
+                    AudioRows(a)
+                    w.optJSONObject("prosody_diagnostics")?.let { ProsodyDiagnostics(it) }
+                }
                 val sounds = w.optJSONObject("sounds")
                 if (sounds != null) Text(sounds.keys().asSequence().joinToString(" · ") { k -> "$k (${sounds.optInt(k)})" }, color = Muted)
             }
