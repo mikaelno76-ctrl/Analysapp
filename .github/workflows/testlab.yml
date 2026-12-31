@@ -1,0 +1,21 @@
+name: Bygg Test Lab
+on:
+  push:
+    branches: [feature/prosody-research]
+    paths: ['testlab/**', 'settings.gradle.kts', '.github/workflows/testlab.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew && ./gradlew :testlab:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulskarnan-TestLab-debug
+          path: testlab/build/outputs/apk/debug/*.apk

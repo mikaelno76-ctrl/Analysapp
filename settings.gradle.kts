@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Analysapp"
 include(":app")
+
+include(":testlab")
