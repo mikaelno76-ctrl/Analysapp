@@ -27,6 +27,7 @@ from .persona import Persona
 from .pets import PetObserver
 from .layouts import RoomLayout
 from .recorder import SessionRecorder
+from .diagnostics import Sampler
 from .report import ReportWriter
 from .tracker import Track, Tracker
 
@@ -181,6 +182,7 @@ class Engine:
         last_preview = 0.0
         fps_t0, fps_n, errors = time.monotonic(), 0, 0
         failure: str | None = None
+        sampler = Sampler() if self.local_test else None
 
         while not self._stop.is_set():
             t_start = time.monotonic()
@@ -227,6 +229,8 @@ class Engine:
 
             result.update(type="analysis", mode=mode.key, camera=camera.key, detector=self.detector.name,
                           fps=round(self.fps, 1), time=round(time.time(), 2))
+            if sampler is not None:
+                result['diagnostics'] = sampler.sample(now, frame, round(self.fps, 1))
             preview = None
             if drawn is not None and now - last_preview > 0.2:
                 last_preview = now

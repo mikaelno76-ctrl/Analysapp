@@ -18,11 +18,15 @@ internal fun ProsodyDiagnostics(d: JSONObject) {
     }
     fun metric(o: JSONObject, k: String) = if (o.isNull(k)) "–" else o.optString(k)
     Text("Prosodilabb · $status", color = Color.White, fontWeight = FontWeight.Bold)
-    Text("Urval: ${d.optDouble("sampled_seconds", 0.0)} s · 60–600 Hz", color = muted)
+    Text("Urval: ${d.optDouble("sampled_seconds", 0.0)} s · 60–600 Hz · modeller återanvända: ${if (d.optBoolean("models_reused")) "ja" else "nej"}", color = muted)
     val models = d.optJSONObject("models")
     for (name in listOf("rmvpe", "fcpe", "praat")) {
-        val m = models?.optJSONObject(name) ?: continue
-        Text("$name: RTF ${metric(m, "rtf")} · ${m.optInt("voiced_frames")} tonande ramar" +
+        val m = models?.optJSONObject(name)
+        if (m == null) {
+            Text("$name: saknas", color = muted, fontSize = 13.sp)
+            continue
+        }
+        Text("$name: RTF ${metric(m, "rtf")} · ${metric(m, "processing_s")} s · ${m.optInt("voiced_frames")}/${m.optInt("valid_frames")} tonande ramar" +
             (if (m.isNull("error")) "" else " · saknas/fel"), color = muted, fontSize = 13.sp)
     }
     val windows = d.optJSONArray("windows")
@@ -38,7 +42,7 @@ internal fun ProsodyDiagnostics(d: JSONObject) {
         val pairs = w.optJSONObject("agreement") ?: continue
         for (name in pairs.keys()) {
             val a = pairs.getJSONObject(name)
-            Text("$name: ${metric(a, "within_50_cents_pct")}% inom 50 cent (n=${a.optInt("both_voiced")})", color = muted, fontSize = 12.sp)
+            Text("$name: ${metric(a, "within_50_cents_pct")}% inom 50 cent (n=${a.optInt("both_voiced")}) · tonande/otonande ${metric(a, "voicing_agree_pct")}% (n=${a.optInt("shared_frames")})", color = muted, fontSize = 12.sp)
         }
     }
     Text("Överensstämmelse är inte facit. Mäter ljud, inte känslor eller avsikter.", color = muted, fontSize = 12.sp)

@@ -60,6 +60,7 @@ class SessionRecorder:
             self._started = now
             self._mode, self._camera = mode, camera
             self._attraction = attraction
+            self._local_test = local_test
             self._last_audio_window = 0
             self._last_write = 0.0
             self._n = 0
@@ -105,6 +106,8 @@ class SessionRecorder:
                            if not p.get("is_me") and p.get("attraction") is not None]
                 if signals:
                     row["attraction"] = signals
+            if self._local_test and result.get("diagnostics") is not None:
+                row["diagnostics"] = result["diagnostics"]
             window = (result.get("live_acoustic") or {}).get("latest")
             if window and window["window"] > self._last_audio_window:
                 self._last_audio_window = window["window"]
@@ -153,6 +156,9 @@ class SessionRecorder:
                 "utterances": self._utterances,
                 **(extra or {}),
             }
+            window = (summary.get("live_acoustic") or {}).get("latest")
+            if self._local_test and window and window["window"] > self._last_audio_window:
+                self._write({"type": "audio_window", **window})
             self._write({"type": "stop", **summary})
             self._fh.close()
             self._fh = None

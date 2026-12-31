@@ -426,10 +426,16 @@ private fun LivePanel(a: LiveAnalysis) {
             Text("${a.peopleCount} synliga bildspår · ${fmt(a.fps)} fps", color = Muted)
             if (a.peopleCount == 0) Text("Inga ansikten syns – ljudanalysen fortsätter", color = Amber)
             else Text(a.persons.joinToString(" · ") { it.label }, color = Muted)
+            a.diagnostics?.let { d ->
+                fun value(k: String) = if (d.isNull(k)) "–" else d.optString(k)
+                val cameraState = if (!d.optBoolean("frame_present")) "bild saknas" else if (d.optBoolean("dark_frame")) "mörk bild" else "bild finns"
+                Text("Kamera: $cameraState · medelpixel ${value("mean_pixel")}/255", color = Muted)
+                Text("CPU ${value("cpu_pct")}% · temperatur ${value("thermal_zone0_c")} °C", color = Muted)
+            }
             AudioRows(a)
             val info = a.liveAcoustic
             Text(info.optString("status"), color = Color.White)
-            Text("Färdiga fönster: ${info.optInt("completed")} · överhoppade: ${info.optInt("dropped")}", color = Muted)
+            Text("Färdiga fönster: ${info.optInt("completed")} · överhoppade: ${info.optInt("dropped")} · fel: ${info.optInt("failed")} · kö: ${info.optInt("pending")}", color = Muted)
             info.optJSONObject("latest")?.let { w ->
                 Text("Senaste 20 s: ${w.optInt("speakers")} talargrupper · uppskattat överlapp ${w.optDouble("overlap_s")} s", color = Color.White)
                 Text("Ljudmodell: ${w.optString("sound_status")} · ${w.optDouble("processing_s")} s beräkning", color = Muted)

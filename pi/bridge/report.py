@@ -17,7 +17,7 @@ import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import conversation, languages, pets, layouts
+from . import conversation, languages, pets, layouts, diagnostics
 
 log = logging.getLogger("pi_bridge")
 
@@ -79,7 +79,7 @@ def summarize_log(path: Path) -> str | None:
     speech = [r for r in rows if r.get("type") == "speech"]
     events = [r for r in rows if r.get("type") == "event" and r.get("kind") not in ("started", "stopped", "enrolled")]
     start = next((r for r in rows if r.get("type") == "start"), {})
-    if not ticks and not speech and not start.get("layout") and not start.get("conversation") and not start.get("pets") and start.get("attraction") is not True:
+    if not start.get("local_test") and not ticks and not speech and not start.get("layout") and not start.get("conversation") and not start.get("pets") and start.get("attraction") is not True:
         return None
     stop = next((r for r in rows if r.get("type") == "stop"), {})
     out = [f"Start: {start.get('time', '?').replace('T', ' ')}. Läge: {start.get('mode', '?')}. "
@@ -167,6 +167,7 @@ def summarize_log(path: Path) -> str | None:
         out.extend(["", *pets.section([r for r in rows if r.get("type") == "pet_sample"])])
     if start.get("local_test"):
         windows = [r for r in rows if r.get("type") == "audio_window"]
+        out.extend(["", *diagnostics.section(ticks, windows, stop)])
         out.extend(["", "Lokalt helhetstest – endast observerbara signaler.",
                     "Talarantal per fönster, inte unika personer under hela sessionen."])
         for r in windows:
